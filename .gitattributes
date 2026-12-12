@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ttf binary
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+public/OFL.txt -whitespace
