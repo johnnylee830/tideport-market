@@ -1,5 +1,9 @@
 // Standalone classroom package. Keep in sync with client.ts without depending on the source tree.
 const VERSION = 'tideport-v2'
+const supportedStudyDays = [10, 36]
+const studyDaysOf = (a) => (a.studyDays === undefined ? 36 : a.studyDays)
+const supportsShort = (body) =>
+  Array.isArray(body.supportedStudyDays) && body.supportedStudyDays.includes(10)
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
@@ -20,6 +24,7 @@ const list = (a) => Array.isArray(a) && a.length <= 250
 
 function validateRecord(data, participant, activity) {
   const a = data?.activity
+  const days = studyDaysOf(activity)
   if (
     !a ||
     data.id !== participant.id ||
@@ -27,10 +32,12 @@ function validateRecord(data, participant, activity) {
     a.code !== participant.code ||
     a.group !== participant.arm ||
     a.roleId !== activity.roleId ||
+    !supportedStudyDays.includes(days) ||
+    studyDaysOf(a) !== days ||
     activity.version !== VERSION ||
     a.version !== activity.version
   )
-    fail('活動或版本不符', 409)
+    fail('活動、天數或版本不符', 409)
   if (
     typeof data.completed !== 'boolean' ||
     !shortText(data.reflection, 16000) ||
@@ -40,6 +47,8 @@ function validateRecord(data, participant, activity) {
     ![data.pre, data.post, data.transfer, data.decisions].every(list)
   )
     fail('紀錄格式不符')
+  if (data.decisions.length > days || (days === 10 && data.completed && data.decisions.length !== 10))
+    fail('決策筆數與研究天數不符', 409)
   if (
     ![...data.pre, ...data.post, ...data.transfer].every(
       (row) =>
@@ -55,10 +64,10 @@ function validateRecord(data, participant, activity) {
     fail('測驗資料不完整')
   if (
     !data.decisions.every(
-      (d) =>
+      (d, i) =>
         d &&
         shortText(d.date, 45) &&
-        Number.isInteger(d.day) &&
+        d.day === i &&
         shortText(d.action, 3000) &&
         shortText(d.reason, 8000) &&
         Number.isFinite(d.confidence) &&
@@ -75,6 +84,8 @@ function validateRecord(data, participant, activity) {
       e.index < 0 ||
       (i && e.index !== data.events[i - 1].index + 1) ||
       !Number.isInteger(e.day) ||
+      e.day < 0 ||
+      e.day >= days ||
       !Number.isInteger(e.chapter) ||
       !shortText(e.phase, 50) ||
       !shortText(e.date, 45) ||
@@ -170,6 +181,7 @@ export function createCollector({ database, password, origins, staticDir }) {
   function call(path, body, auth, ip) {
     const now = Date.now()
     const timestamp = new Date(now).toISOString()
+    if (path === '/v1/capabilities') return { supportedStudyDays }
     if (path === '/v1/login' || path === '/v1/join') {
       for (const [k, a] of attempts) if (a.until <= now) attempts.delete(k)
       const key = path + ip
@@ -186,7 +198,7 @@ export function createCollector({ database, password, origins, staticDir }) {
       const key = token()
       for (const [id, until] of sessions) if (until <= now) sessions.delete(id)
       sessions.set(key, now + 3600000)
-      return { token: key }
+      return { token: key, supportedStudyDays }
     }
     const config = (code) =>
       identifier(code)
@@ -196,6 +208,9 @@ export function createCollector({ database, password, origins, staticDir }) {
       const a = config(body.code)
       if (!a || a.closed) fail('活動不存在或已停止加入', 404)
       if (a.version !== VERSION || a.version !== body.version) fail('活動版本不同，請聯絡研究者', 409)
+      const studyDays = studyDaysOf(a)
+      if (!supportedStudyDays.includes(studyDays)) fail('活動天數設定無效', 409)
+      if (studyDays === 10 && !supportsShort(body)) fail('請更新遊戲頁面後再加入 10 日活動', 409)
       const id = 'P' + randomBytes(9).toString('hex').toUpperCase()
       const group = a.group === 'random' ? (randomInt(2) ? 'A' : 'B') : a.group
       const key = token()
@@ -206,7 +221,14 @@ export function createCollector({ database, password, origins, staticDir }) {
         digest(key),
       )
       return {
-        activity: { participant: id, code: a.code, roleId: a.roleId, version: a.version, group },
+        activity: {
+          participant: id,
+          code: a.code,
+          roleId: a.roleId,
+          version: a.version,
+          group,
+          studyDays,
+        },
         token: key,
       }
     }
@@ -217,7 +239,11 @@ export function createCollector({ database, password, origins, staticDir }) {
       const data = JSON.stringify(body)
       if (data !== p.payload)
         sql('UPDATE participants SET payload=?,received=? WHERE id=?').run(data, timestamp, p.id)
-      return { received: data === p.payload ? p.received : timestamp, events: body.events.length }
+      return {
+        received: data === p.payload ? p.received : timestamp,
+        events: body.events.length,
+        studyDays: studyDaysOf(body.activity),
+      }
     }
     if (path !== '/v1/research') fail('查無操作', 404)
     if (!(sessions.get(auth) > now)) fail('請重新登入研究者帳號', 401)
@@ -230,13 +256,16 @@ export function createCollector({ database, password, origins, staticDir }) {
       if (
         !a ||
         !identifier(a.roleId) ||
+        !supportedStudyDays.includes(studyDaysOf(a)) ||
         a.version !== VERSION ||
         !shortText(a.name, 48) ||
         !a.name.trim() ||
         !['random', 'A', 'B'].includes(a.group)
       )
         fail('活動設定不完整')
-      const code = randomBytes(5).toString('hex').toUpperCase()
+      const studyDays = studyDaysOf(a)
+      const nonce = randomBytes(5).toString('hex').toUpperCase()
+      const code = studyDays === 10 ? 'T' + nonce.slice(1) : nonce
       sql('INSERT INTO activities VALUES(?,?)').run(
         code,
         JSON.stringify({
@@ -244,18 +273,20 @@ export function createCollector({ database, password, origins, staticDir }) {
           name: a.name.trim(),
           roleId: a.roleId,
           group: a.group,
+          studyDays,
           version: a.version,
           created: timestamp,
           closed: false,
         }),
       )
-      return { code }
+      return { code, studyDays }
     }
     if (body.op === 'list')
       return {
         activities: sql('SELECT config FROM activities ORDER BY rowid DESC')
           .all()
-          .map((a) => parse(a.config)),
+          .map((a) => parse(a.config))
+          .filter((a) => studyDaysOf(a) !== 10 || supportsShort(body)),
       }
     const a = config(body.code)
     if (!a) fail('查無此活動', 404)

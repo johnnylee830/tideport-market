@@ -195,6 +195,10 @@
 .tp-research .tp-r-toolbar {
   margin-top: 18px;
 }
+.tp-research .tp-r-toolbar select[aria-label='活動'] {
+  flex: 1 1 280px;
+  text-overflow: ellipsis;
+}
 .tp-research .tp-r-activity {
   border-top: 1px solid var(--tp-rule);
   border-left: 4px solid var(--tp-gold);
@@ -207,6 +211,23 @@
 }
 .tp-research .tp-r-activity small {
   margin: 6px 0 0;
+}
+.tp-research .tp-r-invite {
+  margin-top: 12px;
+  border-top: 1px solid var(--tp-rule);
+  padding-top: 12px;
+}
+.tp-research .tp-r-invite input {
+  width: 100%;
+  margin-top: 8px;
+}
+.tp-research .tp-r-invite [role='status'],
+.tp-research .tp-r-completion b {
+  color: var(--tp-mint);
+  font-variant-numeric: tabular-nums;
+}
+.tp-research .tp-r-completion small {
+  margin-top: 4px;
 }
 .tp-research .tp-r-tabs {
   margin: 22px 0 14px;

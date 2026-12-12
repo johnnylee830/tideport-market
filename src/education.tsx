@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BookOpen, ArrowRight, Lightbulb, Check, Flag, SquareArrowOutUpRight } from 'lucide-react'
-import type { Answer, Day } from './contracts'
+import { studyDaysOf, type Answer, type Day } from './contracts'
 import { roles, money, type Game, type Round, marks } from './game'
 import { chapters } from './market'
 import { overview } from './finance'
@@ -78,9 +78,16 @@ export function Guide({ g, onStart }: { g: Game; onStart: () => void }) {
         <p className="muted">
           {g.mode === 'free'
             ? '自由日曆逐日推進，可選速度或快轉。'
-            : '六章共 36 個決策日，日曆會跳到下一幕，期間資產及帳單照常結算。'}{' '}
+            : '六章共 ' +
+              studyDaysOf(g.record.activity) +
+              ' 個決策日。睡覺後跳到下一幕，期間的資產與帳單照常結算。'}{' '}
           {g.custom ? '價格來自本機匯入。' : '市場採教學模擬報價。'} 皆以美元計價，無真實交易。
         </p>
+        {g.mode === 'study' && studyDaysOf(g.record.activity) === 10 && (
+          <aside className="pilot-brief">
+            第 3、7 日睡前請寫下決策理由。第 10 日之後，還有兩次獨立任務、後測和反思。
+          </aside>
+        )}
         <button className="primary wide" onClick={onStart}>
           坐到書桌前 <ArrowRight />
         </button>
@@ -159,9 +166,11 @@ const transfer = [
 ]
 export function Assessment({
   kind,
+  skipPractice,
   onFinish,
 }: {
   kind: 'pre' | 'post' | 'transfer'
+  skipPractice?: () => void
   onFinish: (a: Answer[]) => void
 }) {
   const [answers, set] = useState<Answer[]>([]),
@@ -196,6 +205,15 @@ export function Assessment({
   }
   return (
     <article className="paper pad narrow">
+      {skipPractice && !i && (
+        <aside>
+          <b className="mint">10 日試玩完成</b>
+          <p>接下來可以試做兩題獨立任務，或直接回看十天的決定。</p>
+          <button onClick={skipPractice}>
+            直接查看試玩結果 <ArrowRight />
+          </button>
+        </aside>
+      )}
       <small>
         {independent ? '獨立任務　/　海風食品' : kind === 'pre' ? '出發之前　/　前測' : '航程結束　/　後測'}
         　　 {i + 1} / {length}
@@ -323,7 +341,8 @@ export function Debrief({ g, days, home }: { g: Game; days: Day[]; home: () => v
     <div className="shell debrief">
       <section className="paper pad">
         <small>
-          航程回顧　/　{roles[g.roleIndex].name}　·　{l.date}
+          {g.mode === 'free' ? '航程回顧' : days.length + ' 日回顧'}　/　{roles[g.roleIndex].name}　·　
+          {l.date}
         </small>
         <h1>收盤之後</h1>
         <div className="statistics">
@@ -348,7 +367,12 @@ export function Debrief({ g, days, home }: { g: Game; days: Day[]; home: () => v
             </div>
           )}
         </div>
-        <p>淨值已扣除負債及到期欠款。交易損益與學習表現分開記錄，獨立任務須另行評閱。</p>
+        <p>
+          淨值已扣除負債及到期欠款。
+          {g.mode === 'study'
+            ? '交易損益與學習表現分開記錄，獨立任務須另行評閱。'
+            : '這次遊玩只保留個人進度，不列入研究資料。'}
+        </p>
         <div className="badges">
           {marks(g).map((b) => (
             <span title={b.desc} className={b.ok ? 'achieved' : ''} key={b.name}>

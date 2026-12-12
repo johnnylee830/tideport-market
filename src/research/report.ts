@@ -1,12 +1,15 @@
-import type { Answer, StudyRecord } from '../contracts'
-import { VERSION, type Config, type Data } from './client'
+import { studyDaysOf, type Answer, type StudyDays, type StudyRecord } from '../contracts'
+import { VERSION, validStudyDays, validStudyProgress, type Config, type Data } from './client'
 import { sequences, sourceRates, type Observation, type Cell } from './lsa'
 
 export function currentActivityData(activity: Config, data: Data): Data {
-  if (activity.version !== VERSION) return { records: [], waiting: [], reviews: [] }
+  if (activity.version !== VERSION || !validStudyDays(activity))
+    return { records: [], waiting: [], reviews: [] }
   const records = data.records.filter(
     (r) =>
       r.activity.version === VERSION &&
+      studyDaysOf(r.activity) === studyDaysOf(activity) &&
+      validStudyProgress(r) &&
       r.activity.code === activity.code &&
       r.activity.participant === r.id &&
       r.activity.roleId === activity.roleId &&
@@ -38,7 +41,12 @@ export function observe(record: StudyRecord): Observation[] {
 
 export function selected(records: StudyRecord[], arm: string, chapter: string, collapse: boolean) {
   return records
-    .filter((r) => r.activity.version === VERSION && (arm === 'all' || r.activity.group === arm))
+    .filter(
+      (r) =>
+        r.activity.version === VERSION &&
+        validStudyProgress(r) &&
+        (arm === 'all' || r.activity.group === arm),
+    )
     .flatMap((r) => {
       const obs = observe(r)
       return sequences(
@@ -64,11 +72,16 @@ export function quiz(answers: Answer[]) {
   const marked = answers.filter((a) => Number.isFinite(a.score))
   return marked.length ? marked.reduce((n, a) => n + a.score!, 0) : null
 }
+export function elapsedSeconds(record: StudyRecord): number | null {
+  const elapsed = Date.parse(record.updated) - Date.parse(record.started)
+  return record.completed && Number.isFinite(elapsed) && elapsed >= 0 ? elapsed / 1000 : null
+}
 export function issues(r: StudyRecord) {
   const issues = []
   if (r.events.some((e, i) => i && e.index !== r.events[i - 1].index + 1)) issues.push('序號不連續')
   if (!r.completed) issues.push('未完成')
-  if (r.completed && new Set(r.decisions.map((d) => d.day)).size !== 36) issues.push('決策日不足或重複')
+  if (!validStudyProgress(r) || (r.completed && r.decisions.length !== studyDaysOf(r.activity)))
+    issues.push('決策日不足、重複或超出範圍')
   if (r.completed && (!r.pre.length || !r.post.length)) issues.push('缺測驗')
   if (r.completed && r.transfer.length < 2) issues.push('缺遷移任務')
   return issues.join('、') || '已完成'
@@ -92,15 +105,17 @@ export function csv(rows: unknown[][]) {
   )
 }
 export function exportRows(data: Data) {
-  const ids = ['activity', 'participant', 'group', 'role', 'version']
+  const ids = ['activity', 'participant', 'group', 'role', 'version', 'studyDays']
   const key = (r: StudyRecord) => [
     r.activity.code,
     r.id,
     r.activity.group,
     r.activity.roleId,
     r.activity.version,
+    studyDaysOf(r.activity),
   ]
-  const { records } = data
+  const records = data.records.filter((r) => r.activity.version === VERSION && validStudyProgress(r))
+  const byId = new Map(records.map((r) => [r.id, r]))
   return {
     participants: csv([
       [
@@ -108,6 +123,7 @@ export function exportRows(data: Data) {
         'start',
         'updated',
         'completed',
+        'elapsedSeconds',
         'pre',
         'post',
         'decisions',
@@ -124,6 +140,7 @@ export function exportRows(data: Data) {
           r.started,
           r.updated,
           r.completed,
+          elapsedSeconds(r),
           quiz(r.pre),
           quiz(r.post),
           r.decisions.length,
@@ -187,19 +204,33 @@ export function exportRows(data: Data) {
       ]),
     ]),
     reviews: csv([
-      ['participant', 'rater', 'source', 'integration', 'risk', 'revision', 'total', 'note', 'at'],
-      ...data.reviews.map((r) => [
-        r.id,
-        r.rater,
-        ...r.scores,
-        r.scores.reduce((a, b) => a + b, 0),
-        r.note,
-        r.at,
-      ]),
+      [
+        'participant',
+        'studyDays',
+        'rater',
+        'source',
+        'integration',
+        'risk',
+        'revision',
+        'total',
+        'note',
+        'at',
+      ],
+      ...data.reviews
+        .filter((r) => byId.has(r.id))
+        .map((r) => [
+          r.id,
+          studyDaysOf(byId.get(r.id)!.activity),
+          r.rater,
+          ...r.scores,
+          r.scores.reduce((a, b) => a + b, 0),
+          r.note,
+          r.at,
+        ]),
     ]),
   }
 }
-export function transitions(cells: Cell[][]) {
+export function transitions(cells: Cell[][], studyDays: StudyDays = 36) {
   return csv([
     [
       'from',
@@ -210,6 +241,7 @@ export function transitions(cells: Cell[][]) {
       'adjusted_residual',
       'bonferroni_p',
       'low_expected',
+      'studyDays',
     ],
     ...cells
       .flat()
@@ -222,6 +254,7 @@ export function transitions(cells: Cell[][]) {
         c.z,
         c.adjustedP,
         c.expected !== null && c.expected < 5,
+        studyDays,
       ]),
   ])
 }

@@ -1,4 +1,4 @@
-import { symbols, type Day, type Mode, type Quote, type Stock, type Sym } from './contracts'
+import { symbols, type Day, type Mode, type Quote, type Stock, type Sym, type StudyDays } from './contracts'
 import { decisionLabel, tradingDates } from './history/calendar'
 import { reading, storyDates } from './history/editorial'
 import { simulate } from './history/prices'
@@ -95,14 +95,30 @@ function validHistory(rows: Quote[]) {
   return rows
 }
 
-export function createMarket(mode: Mode, seed: number, quotes?: Quote[]): Day[] {
+// Keep the same opening balance, last close and chapter boundaries as the full study.
+// Filter decision dates only. Every intervening quote must still reach settlement.
+export const pilotDates = [
+  '2019-12-11',
+  '2020-01-28',
+  '2020-02-17',
+  '2020-03-16',
+  '2020-08-28',
+  '2021-07-21',
+  '2022-03-16',
+  '2023-05-24',
+  '2025-04-15',
+  '2026-12-10',
+]
+const chapterStarts = [6, 12, 18, 24, 30].map((i) => storyDates[i])
+
+export function createMarket(mode: Mode, seed: number, quotes?: Quote[], studyDays: StudyDays = 36): Day[] {
   const variant = mode === 'free' && !quotes && Number.isInteger(seed) && seed > 0 ? seed : 0
   const series = quotes ? validHistory(quotes) : simulate(variant)
-  const decisionDates = new Set(storyDates)
+  const decisionDates = new Set(studyDays === 10 ? pilotDates : storyDates)
   const indices = series.flatMap((q, i) =>
     i < series.length - 1 && (mode === 'free' || decisionDates.has(decisionLabel(q.date))) ? [i] : [],
   )
-  if (mode !== 'free' && indices.length !== 36) throw new Error('決策日與交易日曆不符。')
+  if (mode !== 'free' && indices.length !== studyDays) throw new Error('決策日與交易日曆不符。')
   return indices.map((index, n) => {
     const bar = series[index],
       date = decisionLabel(bar.date)
@@ -110,12 +126,7 @@ export function createMarket(mode: Mode, seed: number, quotes?: Quote[]): Day[] 
     const next = series[nextIndex],
       settle = series[index + 1]
     const history = series.slice(Math.max(0, index - 59), index + 1)
-    const chapter =
-      mode === 'free'
-        ? [storyDates[6], storyDates[12], storyDates[18], storyDates[24], storyDates[30]].filter(
-            (first) => first <= date,
-          ).length
-        : Math.floor(n / 6)
+    const chapter = chapterStarts.filter((first) => first <= date).length
     return {
       ...bar,
       date,

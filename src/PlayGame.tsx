@@ -374,7 +374,10 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 </section>
                 <section className="paper pad">
                   <div className="row">
-                    <small>{study ? '研究手記' : '今日手記'}</small>
+                    <small>
+                      {study ? '研究手記' : '今日手記'}
+                      {must ? ' · 今日必填' : ''}
+                    </small>
                     {g.note && <BookmarkCheck size={17} />}
                   </div>
                   {hint && !free && <p className="coach">{hint}</p>}
@@ -811,7 +814,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 )}
               </aside>
               <label>
-                {must ? '本章決策日，請用一句話說明理由。' : '留下判斷依據（選填）'}
+                {must ? '第 ' + (g.i + 1) + ' 日，請用一句話說明決策理由。' : '留下判斷依據（選填）'}
                 <textarea
                   aria-label="睡前理由"
                   maxLength={500}

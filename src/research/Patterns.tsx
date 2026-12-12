@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
-import type { StudyRecord } from '../contracts'
+import type { StudyDays, StudyRecord } from '../contracts'
 import { alphabet, labels, lagOne, sds, type Cell } from './lsa'
 import { download, rateSummary, selected, transitions } from './report'
 
@@ -67,7 +67,15 @@ function arrow(c: Cell) {
     />
   )
 }
-export function Patterns({ records, code }: { records: StudyRecord[]; code: string }) {
+export function Patterns({
+  records,
+  code,
+  studyDays,
+}: {
+  records: StudyRecord[]
+  code: string
+  studyDays: StudyDays
+}) {
   const [arm, setArm] = useState('all'),
     [chapter, setChapter] = useState('all'),
     [merge, setMerge] = useState(false)
@@ -95,11 +103,12 @@ export function Patterns({ records, code }: { records: StudyRecord[]; code: stri
     )
     .sort((a, b) => b.count - a.count)
     .slice(0, filter === 'top' ? 9 : 81)
-  const file = [code, arm, chapter, merge ? 'merged' : 'raw'].join('-')
+  const file = [code, studyDays + 'd', arm, chapter, merge ? 'merged' : 'raw'].join('-')
   const max = Math.max(1, ...flat.map((c) => Math.abs(c[metric] ?? 0)))
   return (
     <>
       <div className="tp-r-box">
+        <p>僅分析目前活動的 {studyDays} 日紀錄。其他活動與不同天數的資料分開計算。</p>
         <div className="tp-r-row">
           <label>
             學習階段
@@ -236,7 +245,9 @@ export function Patterns({ records, code }: { records: StudyRecord[]; code: stri
               ))}
             </div>
             <div className="tp-r-row">
-              <button onClick={() => download(file + '-transitions.csv', transitions(matrix.cells))}>
+              <button
+                onClick={() => download(file + '-transitions.csv', transitions(matrix.cells, studyDays))}
+              >
                 <Download /> 矩陣 CSV
               </button>
               <button disabled={!units.length} onClick={() => download(file + '.sds', sds(units))}>
@@ -265,6 +276,9 @@ export function Patterns({ records, code }: { records: StudyRecord[]; code: stri
                   role="img"
                   aria-label="行為轉換圖"
                 >
+                  <desc>
+                    {studyDays} 日活動的行為轉換圖，共 {matrix.total} 次轉換。
+                  </desc>
                   <rect width="460" height="450" fill="#101c31" />
                   <defs>
                     <marker

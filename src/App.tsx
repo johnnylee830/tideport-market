@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, type ReactNode } from 'react'
 import {
   Volume2,
   VolumeX,
+  Route,
   Play,
   ArrowRight,
   ChevronLeft,
@@ -17,7 +18,7 @@ import {
   ChevronRight,
   X,
 } from 'lucide-react'
-import type { Mode, Day, Activity, Quote } from './contracts'
+import { studyDaysOf, type StudyDays, type Mode, type Day, type Activity, type Quote } from './contracts'
 import { createMarket, exportHistoryTemplate, importHistory } from './market'
 import { roles, money, append, newGame, submitted, type Game, timeNow } from './game'
 import { sound, chime } from './audio'
@@ -25,14 +26,16 @@ import { JoinStudy, ResearchPanel, saveStudy, VERSION } from './research'
 import { Assessment, Guide, Reflection, Debrief } from './education'
 import { PlayGame } from './PlayGame'
 const prefix = 'tp-save-1:'
+const shortPrefix = 'tp-save-10:'
+const saveKey = (g: Game) => (studyDaysOf(g.record.activity) === 10 ? shortPrefix : prefix) + g.record.id
 function saves() {
   return Object.keys(localStorage)
-    .filter((k) => k.startsWith(prefix))
+    .filter((k) => k.startsWith(prefix) || k.startsWith(shortPrefix))
     .flatMap((k) => {
       try {
         const g = JSON.parse(localStorage.getItem(k)!) as Game
         if (g?.mode === 'study' && g.record?.activity?.version !== VERSION) return []
-        return g?.record ? [g] : []
+        return g?.record?.activity && saveKey(g) === k ? [g] : []
       } catch {
         return []
       }
@@ -40,6 +43,12 @@ function saves() {
     .sort((a, b) => b.record.updated.localeCompare(a.record.updated))
 }
 const names: Record<Mode, string> = { story: '歷史戰役', free: '自由遊玩', study: '研究活動' }
+function gameTitle(g: Game) {
+  if (g.mode === 'free') return names.free
+  const n = studyDaysOf(g.record.activity)
+  if (g.mode === 'study') return '研究活動 · ' + n + ' 日'
+  return n === 10 ? '10 日試玩' : '歷史戰役 · 36 日'
+}
 function downloadTemplate() {
   const a = document.createElement('a'),
     url = URL.createObjectURL(new Blob([exportHistoryTemplate()], { type: 'text/csv' }))
@@ -75,10 +84,14 @@ export function Overlay({ children, close }: { children: ReactNode; close?: () =
 type View = 'menu' | 'setup' | 'load' | 'study' | 'research' | 'running'
 function Setup({
   mode,
+  studyDays,
+  join,
   begin,
   back,
 }: {
   mode: Mode
+  studyDays: StudyDays
+  join: () => void
   begin: (i: number, seed: number, start: string, quotes?: Quote[]) => void
   back: () => void
 }) {
@@ -88,6 +101,7 @@ function Setup({
     [custom, setData] = useState<Quote[]>(),
     [error, warn] = useState('')
   const r = roles[which]
+  const pilot = mode === 'story' && studyDays === 10
   return (
     <div className="setup shell">
       <button className="plain" onClick={back}>
@@ -95,10 +109,23 @@ function Setup({
       </button>
       <header>
         <small>
-          {mode === 'free' ? 'FREE PLAY　/　逐日推進' : 'HISTORICAL CAMPAIGN　/　六章・36 個決策日'}
+          {mode === 'free'
+            ? 'FREE PLAY　/　逐日推進'
+            : pilot
+              ? '10 日試玩　/　六章精選'
+              : '歷史戰役　/　六章・36 個決策日'}
         </small>
         <h1>你想從誰的人生出發？</h1>
-        <p>每個人都有自己的積蓄和要守住的約定。金額皆為模擬美元。</p>
+        {pilot ? (
+          <p>用 10 次決策走過 2019 到 2026 年。這裡只做個人練習，進度留在本機。</p>
+        ) : (
+          <p>每個人都有自己的積蓄和要守住的約定。金額皆為模擬美元。</p>
+        )}
+        {pilot && (
+          <button className="pilot-join" onClick={join}>
+            <ClipboardList /> 有活動代碼？加入研究並記錄試玩 <ChevronRight />
+          </button>
+        )}
       </header>
       <div className="roles">
         {roles.map((role, i) => (
@@ -194,7 +221,7 @@ function Setup({
               begin(which, variant ? Math.floor(Math.random() * 1000000) + 1 : 0, date, custom)
             }
           >
-            開始{names[mode]} <ArrowRight />
+            {pilot ? '開始 10 日試玩' : '開始' + names[mode]} <ArrowRight />
           </button>
         </div>
       </section>
@@ -202,7 +229,16 @@ function Setup({
   )
 }
 export function App() {
-  const [view, V] = useState<View>('menu'),
+  const [view, V] = useState<View>(() =>
+      /^#join(?:=[A-Z0-9]{5,20})?$/i.test(location.hash)
+        ? 'study'
+        : location.hash === '#research'
+          ? 'research'
+          : location.hash === '#pilot'
+            ? 'setup'
+            : 'menu',
+    ),
+    [studyDays, setStudyDays] = useState<StudyDays>(() => (location.hash === '#pilot' ? 10 : 36)),
     [mode, M] = useState<Mode>('story'),
     [g, G] = useState<Game | null>(null),
     [days, setDays] = useState<Day[]>([]),
@@ -212,6 +248,14 @@ export function App() {
     [storageError, storageFlag] = useState(false)
   const syncSeq = useRef(0)
   const [games, setGames] = useState(saves)
+  useEffect(() => {
+    if (
+      (view === 'menu' || view === 'running') &&
+      /^#(?:research|pilot|join(?:=[A-Z0-9]{5,20})?)$/i.test(location.hash)
+    ) {
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+  }, [view])
   const home = () => {
     setGames(saves())
     V('menu')
@@ -224,13 +268,14 @@ export function App() {
     V('running')
     window.scrollTo(0, 0)
   }
-  const setup = (m: Mode) => {
+  const setup = (m: Mode, length: StudyDays = 36) => {
+    setStudyDays(length)
     M(m)
     V('setup')
     window.scrollTo(0, 0)
   }
   const join = (a: Activity) => {
-    const list = createMarket('study', 0)
+    const list = createMarket('study', 0, undefined, studyDaysOf(a))
     open(
       newGame(
         'study',
@@ -246,13 +291,13 @@ export function App() {
     )
   }
   const resume = (game: Game) => {
-    const list = createMarket(game.mode, game.seed)
+    const list = createMarket(game.mode, game.seed, undefined, studyDaysOf(game.record.activity))
     open(game.record.completed ? game : append(game, list[game.i], 'system', 'resume'), list)
   }
   useEffect(() => {
     if (!g || g.custom) return
     try {
-      localStorage.setItem(prefix + g.record.id, JSON.stringify(g))
+      localStorage.setItem(saveKey(g), JSON.stringify(g))
       storageFlag(false)
     } catch {
       storageFlag(true)
@@ -266,7 +311,7 @@ export function App() {
       void saveStudy(record).then((t) => {
         if (syncSeq.current === seq) notify(t)
         if (record.completed && t.startsWith('已')) {
-          localStorage.removeItem(prefix + record.id)
+          localStorage.removeItem(saveKey(g))
           setGames(saves())
         }
       })
@@ -341,8 +386,12 @@ export function App() {
               <div className="roman">BEFORE THE CLOSING BELL</div>
             </div>
             <div className="menu-buttons">
-              <button className="mainstart" onClick={() => setup('story')}>
-                <Play fill="currentColor" /> 歷史戰役 <span>開始新遊戲</span>
+              <button className="mainstart" onClick={() => setup('story', 10)}>
+                <Play fill="currentColor" /> 10 日試玩 <span>個人練習</span>
+                <ChevronRight />
+              </button>
+              <button onClick={() => setup('story')}>
+                <Route /> 歷史戰役 <span>36 日完整版</span>
                 <ChevronRight />
               </button>
               <button onClick={() => setup('free')}>
@@ -362,7 +411,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.1　 /　 歷史事件 × 模擬行情</span>
+            <span>V 1.2　 /　 歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>
@@ -374,7 +423,8 @@ export function App() {
           <small>HOW TO PLAY</small>
           <h2>歡迎來到潮港</h2>
           <p>
-            跟著六段歷史做出 36 次決定，或用自由遊玩逐日探索市場。管理帳戶，讀快訊，為生活目標保留資金。
+            選「10 日試玩」體驗六章精選，或在「歷史戰役」做完 36 次決策。「自由遊玩」可以逐日探索市場。
+            參與研究請選「加入研究」，由活動代碼指定決策日數。
           </p>
           <p>
             股價、銀行條款與人物對話用於教學模擬。歷史新聞附查核摘要，價格不等同真實歷史報價。模擬零股以美元計價，不含手續費、稅及股息。
@@ -397,9 +447,11 @@ export function App() {
       {view === 'setup' && (
         <Setup
           mode={mode}
+          studyDays={studyDays}
+          join={() => V('study')}
           back={home}
           begin={(role, seed, date, quotes) => {
-            const list = createMarket(mode, seed, quotes),
+            const list = createMarket(mode, seed, quotes, studyDays),
               start =
                 mode === 'free'
                   ? Math.max(
@@ -428,13 +480,13 @@ export function App() {
                 <button onClick={() => resume(game)}>
                   <Avatar i={game.roleIndex} />
                   <span>
-                    {names[game.mode]}　{roles[game.roleIndex].name}
+                    {gameTitle(game)}　{roles[game.roleIndex].name}
                     <sub>
                       {game.ledger.date}　·　
                       {game.phase === 'end'
                         ? '完成'
                         : game.mode === 'study'
-                          ? game.record.activity.code
+                          ? game.record.activity.code + ' · 第 ' + (game.i + 1) + ' 日'
                           : '第 ' + (game.i + 1) + ' 日'}
                     </sub>
                   </span>
@@ -446,7 +498,7 @@ export function App() {
                     aria-label="刪除此存檔"
                     onClick={() => {
                       if (window.confirm('確定要刪除這個本機遊戲存檔嗎？')) {
-                        localStorage.removeItem(prefix + game.record.id)
+                        localStorage.removeItem(saveKey(game))
                         setGames(saves())
                       }
                     }}
@@ -483,7 +535,10 @@ export function App() {
                 <button className="plain" onClick={home}>
                   <SquareUserRound /> 主畫面
                 </button>
-                <span>{g.mode === 'study' ? status : '潮港交易室'}</span>
+                <span>
+                  {gameTitle(g)}
+                  {g.mode === 'study' && status ? ' · ' + status : ''}
+                </span>
                 {volume}
               </div>
               <div className="stage">
@@ -492,6 +547,15 @@ export function App() {
                   <Assessment
                     key={g.phase}
                     kind={g.phase}
+                    skipPractice={
+                      g.mode === 'story' && days.length === 10 && g.phase === 'transfer'
+                        ? () =>
+                            patch({
+                              phase: 'end',
+                              record: { ...g.record, completed: true, updated: timeNow() },
+                            })
+                        : undefined
+                    }
                     onFinish={(answers) => {
                       const kind = g.phase as 'pre' | 'post' | 'transfer'
                       update((prev) => submitted(append(prev, days[prev.i], 'system', kind), kind, answers))

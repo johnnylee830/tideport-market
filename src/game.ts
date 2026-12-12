@@ -1,6 +1,7 @@
 import {
   symbols,
   STUDY_VERSION,
+  studyDaysOf,
   type Role,
   type Activity,
   type StudyRecord,
@@ -105,7 +106,16 @@ export function newGame(
   const role = roles[roleIndex],
     t = timeNow()
   const id = activity?.participant || crypto.randomUUID()
-  const a = activity || { code: '', group: 'A', roleId: role.id, participant: id, version: STUDY_VERSION }
+  if (mode === 'study' && activity && studyDaysOf(activity) !== days.length)
+    throw new Error('研究活動與決策日數不符，請重新確認活動。')
+  const a: Activity = activity || {
+    code: '',
+    group: 'A',
+    roleId: role.id,
+    participant: id,
+    version: STUDY_VERSION,
+    ...(mode === 'free' ? {} : { studyDays: days.length === 10 ? 10 : 36 }),
+  }
   const record: StudyRecord = {
     activity: a,
     id,
@@ -293,5 +303,6 @@ export function positionsValue(g: Game, p: Prices) {
   return symbols.reduce((v, s) => v + g.ledger.positions[s].shares * p[s], 0)
 }
 export function isCheckpoint(g: Game) {
-  return g.mode !== 'free' && g.i % 6 === 2
+  if (g.mode === 'free') return false
+  return studyDaysOf(g.record.activity) === 10 ? g.i === 2 || g.i === 6 : g.i % 6 === 2
 }

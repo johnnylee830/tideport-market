@@ -193,9 +193,43 @@ test('手機一鍵跨公告、支出與提醒，處理委託後留在原股票�
 })
 
 test('未加入研究時不產生樣本或分析圖', async ({ page }) => {
-  await page.goto('./')
-  await button(page, '研究者後台').click()
+  await page.goto('./#research')
   await expect(page.locator('.tp-r-counts b')).toHaveText(['0 人', '0 筆', '0 次'])
   await expect(page.locator('.tp-r-matrix, .tp-r-network')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /示範後台/ })).toHaveCount(0)
+})
+
+test('10 日試玩有專屬入口、可續玩、看回顧，全程不送出研究紀錄', async ({ page }) => {
+  const writes: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST') writes.push(req.url())
+  })
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('./#pilot')
+  await expect(button(page, '開始 10 日試玩')).toBeVisible()
+  await button(page, /有活動代碼/).click()
+  await expect(page.getByRole('heading', { name: '加入研究活動' })).toBeVisible()
+  await button(page, '回主選單').click()
+  await button(page, /^10 日試玩/).click()
+  await button(page, '開始 10 日試玩').click()
+  await expect(page.locator('.guide')).toContainText('10 個決策日')
+  await button(page, '坐到書桌前').click()
+  for (let day = 1; day <= 10; day++) {
+    if (day === 4) {
+      await page.reload()
+      await button(page, /^繼續遊戲/).click()
+      await button(page, /10 日試玩.*第 4 日/).click()
+    }
+    await expect(page.locator('.chap')).toContainText(String(day).padStart(2, '0') + ' / 10')
+    await button(page, /^睡覺/).click()
+    await button(page, '確認並睡覺').click()
+    if (day < 10) await button(page, '開始今天').click()
+  }
+  await button(page, '直接查看試玩結果').click()
+  await expect(page.getByLabel('回顧日期').locator('option')).toHaveCount(10)
+  await expect(page.getByText(/累計到期支出/)).toContainText('$6,500.00')
+  await button(page, '回到主畫面').click()
+  await button(page, '研究者後台').click()
+  await expect(page.locator('.tp-r-counts b')).toHaveText(['0 人', '0 筆', '0 次'])
+  expect(writes).toEqual([])
 })

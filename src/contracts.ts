@@ -1,4 +1,7 @@
 export const STUDY_VERSION = 'tideport-v2'
+export type StudyDays = 10 | 36
+// Activities and saves created before the short form used all 36 decisions.
+export const studyDaysOf = (x: { studyDays?: StudyDays }): StudyDays => x.studyDays ?? 36
 export const symbols = ['AAPL', 'NVDA', 'TSM', 'KO', 'JPM', 'PFE', 'SPY'] as const
 export type Sym = (typeof symbols)[number]
 export type Prices = Record<Sym, number>
@@ -42,6 +45,7 @@ export type Account = {
   // other fields defined in finance module using extended type
 }
 export type Activity = {
+  studyDays?: StudyDays
   code: string
   group: Group
   roleId: string

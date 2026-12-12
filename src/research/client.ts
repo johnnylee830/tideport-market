@@ -1,7 +1,34 @@
-import { STUDY_VERSION, type Activity, type StudyRecord } from '../contracts'
+import {
+  STUDY_VERSION,
+  studyDaysOf,
+  type Activity,
+  type StudyDays,
+  type StudyRecord,
+} from '../contracts'
 // Keep the vault key and original activities intact. Only this cohort can collect new observations.
 export const VERSION = STUDY_VERSION
+const supportedStudyDays: StudyDays[] = [10, 36]
+type Capabilities = { supportedStudyDays?: StudyDays[] }
+const upgrade = '此回收主機尚未支援 10 日版，請先更新課堂程式與資料服務。'
+function supportsShort(c: Capabilities) {
+  return Array.isArray(c.supportedStudyDays) && c.supportedStudyDays.includes(10)
+}
+export function validStudyDays(a: { studyDays?: StudyDays }) {
+  return a.studyDays === undefined || supportedStudyDays.includes(a.studyDays)
+}
+// Missing lengths belong to the original 36-day studies. Never infer length from progress.
+export function validStudyProgress(record: StudyRecord) {
+  if (!validStudyDays(record.activity)) return false
+  const days = studyDaysOf(record.activity)
+  return (
+    record.decisions.length <= days &&
+    (days !== 10 || !record.completed || record.decisions.length === 10) &&
+    record.decisions.every((d, i) => d.day === i) &&
+    record.events.every((e) => Number.isInteger(e.day) && e.day >= 0 && e.day < days)
+  )
+}
 export type Config = {
+  studyDays?: StudyDays
   code: string
   name: string
   roleId: string
@@ -72,6 +99,16 @@ async function request<T>(url: string, method: string, body: unknown, token?: st
   const data = await res.json()
   if (!res.ok) throw new Error(data.error || '無法連線')
   return data
+}
+
+// Legacy collectors ignore unknown fields. Verify support before enrollment or sending a short record.
+async function checkShortCollector(url: string) {
+  try {
+    if (supportsShort(await request<Capabilities>(url, 'capabilities', {}))) return
+  } catch (e) {
+    if (e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')) throw e
+  }
+  throw new Error(upgrade)
 }
 
 // Keys in the trial vault are separate from the game's private-device saves.
@@ -160,34 +197,61 @@ async function vault(password: string) {
   }
 }
 type Trial = Config & { participants: string[] }
-const trials = (): Trial[] => JSON.parse(localStorage.getItem(prefix + 'trials') || '[]')
-const write = (list: Trial[]) => localStorage.setItem(prefix + 'trials', JSON.stringify(list))
+// Separate local registries keep older app tabs from joining, overwriting or retrying a short activity.
+const trialKey = (days: StudyDays) => prefix + (days === 10 ? 'trials10' : 'trials')
+const trialList = (days: StudyDays): Trial[] => JSON.parse(localStorage.getItem(trialKey(days)) || '[]')
+const trials = () =>
+  [...trialList(36), ...trialList(10)].sort((a, b) => b.created.localeCompare(a.created))
+const write = (days: StudyDays, list: Trial[]) =>
+  localStorage.setItem(trialKey(days), JSON.stringify(list))
+const memberKey = (days: StudyDays, id: string) => prefix + (days === 10 ? 'member10/' : 'member/') + id
 const trial = (code: string) => {
   const a = trials().find((a) => a.code === code)
   if (!a) throw new Error('找不到活動，請確認網址與代碼')
   return a
 }
-const update = (change: Trial) => write(trials().map((a) => (a.code === change.code ? change : a)))
+const update = (change: Trial) => {
+  const days = studyDaysOf(change)
+  write(
+    days,
+    trialList(days).map((a) => (a.code === change.code ? change : a)),
+  )
+}
 export async function login(url: string, password: string): Promise<Researcher> {
   if (url) {
-    const { token } = await request<{ token: string }>(url, 'login', { password })
-    const api = <T>(op: string, body = {}) => request<T>(url, 'research', { op, ...body }, token)
+    const session = await request<{ token: string } & Capabilities>(url, 'login', { password })
+    const api = <T>(op: string, body = {}) =>
+      request<T>(url, 'research', { op, supportedStudyDays, ...body }, session.token)
+    const command = async (op: string, body = {}) => {
+      await api(op, body)
+    }
     return {
       list: async () => (await api<{ activities: Config[] }>('list')).activities,
       detail: (code) => api<Data>('detail', { code }),
-      create: async (activity) => (await api<{ code: string }>('create', { activity })).code,
-      close: (code, closed) => api('close', { code, closed }),
-      withdraw: (code, id) => api('withdraw', { code, id }),
-      review: (code, r) => api('review', { code, ...r }),
-      logout: () => api('logout'),
+      create: async (activity) => {
+        if (!validStudyDays(activity)) throw new Error('活動天數只能是 10 或 36 日')
+        if (activity.studyDays === 10 && !supportsShort(session)) throw new Error(upgrade)
+        const result = await api<{ code: string; studyDays?: StudyDays }>('create', { activity })
+        if (studyDaysOf(result) !== studyDaysOf(activity))
+          throw new Error('回收主機回傳的活動天數不符，請更新主機。')
+        return result.code
+      },
+      close: (code, closed) => command('close', { code, closed }),
+      withdraw: (code, id) => command('withdraw', { code, id }),
+      review: (code, r) => command('review', { code, ...r }),
+      logout: () => command('logout'),
     }
   }
   const key = await vault(password)
   return {
     list: async () => trials(),
     create: async (a) => {
-      write([{ ...a, participants: [] }, ...trials()])
-      return a.code
+      if (!validStudyDays(a)) throw new Error('活動天數只能是 10 或 36 日')
+      const days = studyDaysOf(a)
+      const code = days === 10 ? 'T' + a.code.slice(1) : a.code
+      if (trials().some((item) => item.code === code)) throw new Error('活動代碼重複，請重新建立')
+      write(days, [{ ...a, code, studyDays: days, participants: [] }, ...trialList(days)])
+      return code
     },
     close: async (code, closed) => update({ ...trial(code), closed }),
     detail: async (code) => {
@@ -209,7 +273,7 @@ export async function login(url: string, password: string): Promise<Researcher> 
     withdraw: async (code, id) => {
       const a = trial(code)
       update({ ...a, participants: a.participants.filter((p) => p !== id) })
-      localStorage.removeItem(prefix + 'member/' + id)
+      localStorage.removeItem(memberKey(studyDaysOf(a), id))
       for (const path of ['record/' + id, 'review/' + id + '1', 'review/' + id + '2'])
         await store(path, { remove: true })
     },
@@ -220,18 +284,30 @@ type Access = { url: string; token: string; activity: Activity }
 export async function join(url: string, code: string, roleIds: string[]) {
   let access: Access
   if (url) {
+    if (code.startsWith('T')) await checkShortCollector(url)
     access = {
-      ...(await request<Omit<Access, 'url'>>(url, 'join', { code, version: VERSION })),
+      ...(await request<Omit<Access, 'url'>>(url, 'join', {
+        code,
+        version: VERSION,
+        supportedStudyDays,
+      })),
       url: endpoint(url),
     }
   } else {
     const a = trial(code)
     if (a.closed) throw new Error('活動已停止加入')
-    if (a.version !== VERSION) throw new Error('活動版本不同')
+    if (a.version !== VERSION || !validStudyDays(a)) throw new Error('活動版本不同')
     const participant = 'P' + uid()
     const group = a.group === 'random' ? (iv()[0] % 2 ? 'A' : 'B') : a.group
     access = {
-      activity: { participant, group, roleId: a.roleId, code, version: VERSION },
+      activity: {
+        participant,
+        group,
+        roleId: a.roleId,
+        code,
+        version: VERSION,
+        studyDays: studyDaysOf(a),
+      },
       url: '',
       token: uid(),
     }
@@ -242,24 +318,30 @@ export async function join(url: string, code: string, roleIds: string[]) {
     !a ||
     !roleIds.includes(a.roleId) ||
     a.version !== VERSION ||
+    !validStudyDays(a) ||
+    code.startsWith('T') !== (a.studyDays === 10) ||
     !['A', 'B'].includes(a.group) ||
     !/^P[A-F0-9]{18}$/.test(a.participant) ||
     a.code !== code
   )
     throw new Error('活動與遊戲設定不符')
-  localStorage.setItem(prefix + 'member/' + a.participant, JSON.stringify(access))
+  localStorage.setItem(memberKey(studyDaysOf(a), a.participant), JSON.stringify(access))
   return access.activity
 }
 
 // Enqueue before network I/O. A newer snapshot includes the entire event prefix.
-const outbox = prefix + 'pending/' + VERSION + '/'
+const outboxKey = (days: StudyDays) => prefix + (days === 10 ? 'pending10/' : 'pending/') + VERSION + '/'
 const sends = new Map<string, Promise<string>>()
 const saves = new Map<string, Promise<void>>()
 function accessFor(id: string): Access {
-  const raw = localStorage.getItem(prefix + 'member/' + id)
+  const raw = localStorage.getItem(memberKey(36, id)) ?? localStorage.getItem(memberKey(10, id))
   if (!raw) throw new Error('缺少本機參與憑證')
   const access: Access = JSON.parse(raw)
-  if (access.activity.version !== VERSION || access.activity.participant !== id)
+  if (
+    access.activity.version !== VERSION ||
+    access.activity.participant !== id ||
+    !validStudyDays(access.activity)
+  )
     throw new Error('此參與憑證不屬於目前活動版本')
   return access
 }
@@ -271,14 +353,19 @@ function assertMatch(activity: Activity, record: StudyRecord) {
     record.activity.participant !== record.id ||
     activity.code !== record.activity.code ||
     activity.group !== record.activity.group ||
+    studyDaysOf(activity) !== studyDaysOf(record.activity) ||
     activity.roleId !== record.activity.roleId
   )
-    throw new Error('參與代號、活動或版本不符')
+    throw new Error('參與代號、活動天數或版本不符')
+  if (!validStudyProgress(record)) throw new Error('決策日或事件超出活動範圍，請聯絡研究者。')
 }
 async function sendPending(id: string): Promise<string> {
   if (sends.has(id)) return sends.get(id)!
   const send = async () => {
     const { url, token, activity } = accessFor(id)
+    const days = studyDaysOf(activity)
+    const outbox = outboxKey(days)
+    if (days === 10) await checkShortCollector(url)
     while (localStorage.getItem(outbox + id)) {
       const key = localStorage.getItem(outbox + id)!
       const record = await store<StudyRecord>(key)
@@ -287,7 +374,8 @@ async function sendPending(id: string): Promise<string> {
         throw new Error('找不到待傳資料')
       }
       assertMatch(activity, record)
-      const res = await request<{ events: number }>(url, 'sync', record, token)
+      const res = await request<{ events: number; studyDays?: StudyDays }>(url, 'sync', record, token)
+      if (studyDaysOf(res) !== days) throw new Error('回收主機的活動天數不符')
       if (record.events.length !== res.events) throw new Error('回收筆數不符')
       if (key === localStorage.getItem(outbox + id)) localStorage.removeItem(outbox + id)
       await store(key, { remove: true })
@@ -303,13 +391,19 @@ export async function saveStudy(record: StudyRecord): Promise<string> {
   try {
     const { url, activity } = accessFor(id)
     assertMatch(activity, record)
+    const days = studyDaysOf(activity)
+    const outbox = outboxKey(days)
     const snapshot = structuredClone(record)
     const run = (saves.get(id) || Promise.resolve())
       .catch(() => {})
       .then(async () => {
         if (!url) {
           const config = trial(activity.code)
-          if (config.version !== VERSION || !config.participants.includes(id))
+          if (
+            config.version !== VERSION ||
+            !config.participants.includes(id) ||
+            studyDaysOf(config) !== days
+          )
             throw new Error('此紀錄已撤回或封存')
           await store('record/' + id, { value: await seal(snapshot) })
         } else {
@@ -336,10 +430,13 @@ export async function saveStudy(record: StudyRecord): Promise<string> {
   }
 }
 export function retryPending() {
-  for (const k of Object.keys(localStorage))
-    if (k.startsWith(outbox)) {
-      void sendPending(k.slice(outbox.length)).catch(() => {})
-    }
+  for (const days of supportedStudyDays) {
+    const outbox = outboxKey(days)
+    for (const k of Object.keys(localStorage))
+      if (k.startsWith(outbox)) {
+        void sendPending(k.slice(outbox.length)).catch(() => {})
+      }
+  }
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('online', retryPending)

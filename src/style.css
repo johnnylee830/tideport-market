@@ -431,6 +431,18 @@ body {
   text-align: center;
   margin: 20px auto 28px;
 }
+.pilot-join {
+  color: var(--mint);
+  border-color: #438578;
+  background: #183a43;
+  font-size: 15px;
+}
+.pilot-brief {
+  font-size: 15px;
+  border-left: 3px solid var(--lemon);
+  padding-left: 12px;
+  color: var(--lemon);
+}
 .setup h1 {
   font-size: clamp(26px, 3.3vw, 46px);
   color: #fff3cb;
@@ -1358,8 +1370,8 @@ body {
     justify-content: space-between;
     flex: 1;
     flex-direction: column;
-    padding: 6vh 0 14px;
-    gap: clamp(94px, 18vh, 195px);
+    padding: clamp(12px, 5vh, 48px) 0 14px;
+    gap: clamp(46px, 12vh, 125px);
   }
   .titlemark h1 {
     font-size: clamp(43px, 13vw, 68px);
@@ -1385,8 +1397,10 @@ body {
     gap: 11px;
   }
   .menu-buttons button {
+    gap: 9px;
     font-size: 18px;
     min-height: 50px;
+    padding-inline: 12px;
   }
   .shell {
     width: 94%;
@@ -1600,6 +1614,54 @@ body {
   }
   .modal {
     max-height: 93svh;
+  }
+}
+@media (max-width: 360px) {
+  .region {
+    font-size: 13px;
+    gap: 9px;
+    letter-spacing: 2px;
+  }
+  .region i {
+    width: 24px;
+  }
+  .title-screen footer {
+    padding-inline: 3%;
+    font-size: 11px;
+  }
+  .title-screen footer button {
+    flex-shrink: 0;
+    font-size: 12px;
+    padding: 9px;
+  }
+}
+@media (max-height: 700px) and (max-width: 680px) {
+  .menu-area {
+    padding: 10px 0;
+    gap: 24px;
+  }
+  .menu-buttons {
+    gap: 9px;
+  }
+  .menu-buttons button {
+    min-height: 44px;
+    padding-block: 6px;
+  }
+  .mast,
+  .title-screen footer {
+    padding-block: 10px;
+  }
+}
+@media (max-height: 800px) and (min-width: 681px) {
+  .menu-area {
+    padding-block: 6px 10px;
+    gap: 24px;
+  }
+  .menu-buttons {
+    gap: 10px;
+  }
+  .menu-buttons button {
+    min-height: 50px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
