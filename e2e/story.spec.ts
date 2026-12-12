@@ -9,9 +9,12 @@ const button = (page: Page, name: string | RegExp) =>
 async function start(page: Page, mode: '歷史戰役' | '自由遊玩') {
   await page.goto('./')
   await button(page, new RegExp('^' + mode)).click()
+  if (mode === '歷史戰役') {
+    await button(page, '36 日完整版').click()
+  }
   await expect(page.getByRole('heading', { name: /從誰的人生出發/ })).toBeVisible()
   await button(page, mode === '歷史戰役' ? /大學生/ : /家庭支柱/).click()
-  await button(page, '開始' + mode).click()
+  await button(page, mode === '歷史戰役' ? '開始 36 日戰役' : '開始自由遊玩').click()
   await button(page, '坐到書桌前').click()
 }
 
@@ -197,6 +200,55 @@ test('未加入研究時不產生樣本或分析圖', async ({ page }) => {
   await expect(page.locator('.tp-r-counts b')).toHaveText(['0 人', '0 筆', '0 次'])
   await expect(page.locator('.tp-r-matrix, .tp-r-network')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /示範後台/ })).toHaveCount(0)
+})
+
+test('同一分頁能從加入頁開啟研究者後台，並在建立活動首屏選擇天數', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.goto('./#join')
+  await button(page, '研究者建立活動').click()
+  await expect(page).toHaveURL(/#research$/)
+  await expect(page.getByRole('heading', { name: '研究者工作站' })).toBeVisible()
+  await page.goto('./#join')
+  await expect(page.getByRole('heading', { name: '加入研究活動' })).toBeVisible()
+  await page.goto('./#research')
+  await button(page, '本機試用').click()
+  await page.locator('input[type=password]').fill(crypto.randomUUID())
+  await button(page, '建立本機研究空間').click()
+  const short = page.getByRole('radio', { name: '10 日試玩版' })
+  const full = page.getByRole('radio', { name: '36 日完整版' })
+  await expect(short).toBeChecked()
+  for (const option of [short, full]) await expect(option).toBeInViewport({ ratio: 1 })
+  await full.check()
+  await expect(page.getByText('已選 36 個決策日')).toBeVisible()
+  await short.check()
+  await expect(page.getByText('已選 10 個決策日')).toBeVisible()
+  await expect(page.locator('.tp-r-counts b')).toHaveText(['0 人', '0 筆', '0 次'])
+})
+
+test('歷史戰役先選天數再選角，可重選並完成 10 日版', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.goto('./')
+  await button(page, /^歷史戰役/).click()
+  await expect(page.getByRole('heading', { name: '選擇戰役天數' })).toBeVisible()
+  await expect(page.locator('.role')).toHaveCount(0)
+  await expect(button(page, '10 日試玩版')).toBeInViewport()
+  await expect(button(page, '36 日完整版')).toBeInViewport()
+  await button(page, '36 日完整版').click()
+  await expect(button(page, '開始 36 日戰役')).toBeVisible()
+  await button(page, '重選戰役天數').click()
+  await button(page, '10 日試玩版').click()
+  await button(page, /家庭支柱/).click()
+  await button(page, '開始 10 日戰役').click()
+  await expect(page.locator('.guide')).toContainText('10 個決策日')
+  await button(page, '坐到書桌前').click()
+  for (let n = 1; n <= 10; n++) {
+    await expect(page.locator('.chap')).toContainText(String(n).padStart(2, '0') + ' / 10')
+    await button(page, /^睡覺/).click()
+    await button(page, '確認並睡覺').click()
+    if (n < 10) await button(page, '開始今天').click()
+  }
+  await button(page, '直接查看試玩結果').click()
+  await expect(page.getByLabel('回顧日期').locator('option')).toHaveCount(10)
 })
 
 test('10 日試玩有專屬入口、可續玩、看回顧，全程不送出研究紀錄', async ({ page }) => {

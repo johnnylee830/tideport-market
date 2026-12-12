@@ -58,10 +58,17 @@
   font-weight: bold;
   text-shadow: none;
 }
+.tp-research .tp-r-heading {
+  margin: 24px 0;
+  justify-content: space-between;
+}
+.tp-research .tp-r-heading button {
+  color: var(--tp-mint);
+  border-color: var(--tp-mint);
+}
 .tp-research h1 {
   font-size: clamp(25px, 3vw, 38px);
   letter-spacing: 2px;
-  margin: 24px 0;
 }
 .tp-research h2 {
   font-size: 21px;
@@ -198,6 +205,63 @@
 .tp-research .tp-r-toolbar select[aria-label='活動'] {
   flex: 1 1 280px;
   text-overflow: ellipsis;
+}
+.tp-research .tp-r-toolbar select[aria-label='版本篩選'] {
+  width: auto;
+}
+.tp-research .tp-r-create {
+  scroll-margin-top: 12px;
+}
+.tp-research .tp-r-days {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tp-research .tp-r-days legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+.tp-research .tp-r-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 10px;
+}
+.tp-research .tp-r-options label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 18px;
+  background: var(--tp-ink);
+  border: 2px solid #547a9f;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.tp-research .tp-r-options label:is(:hover, :focus-within) {
+  border-color: var(--tp-mint);
+}
+.tp-research .tp-r-options .is-selected {
+  background: #143d43;
+  color: var(--tp-mint);
+  border-color: var(--tp-mint);
+}
+.tp-research .tp-r-options svg {
+  margin-left: auto;
+  stroke-width: 3;
+}
+.tp-research .tp-r-options input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.tp-research .tp-r-days p {
+  margin: 8px 0 0;
 }
 .tp-research .tp-r-activity {
   border-top: 1px solid var(--tp-rule);
@@ -380,6 +444,13 @@
   }
 }
 @media (max-width: 570px) {
+  .tp-research .tp-r-create,
+  .tp-research .tp-r-toolbar select[aria-label='版本篩選'] {
+    width: 100%;
+  }
+  .tp-research .tp-r-options label {
+    padding: 10px 12px;
+  }
   .tp-research .tp-r-key {
     grid-template-columns: repeat(2, 1fr);
     gap: 8px;

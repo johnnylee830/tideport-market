@@ -448,6 +448,72 @@ body {
   color: #fff3cb;
   text-shadow: 0 4px #18253b;
 }
+.setup.campaign {
+  max-width: 936px;
+}
+.campaign header {
+  margin: clamp(20px, 6vh, 70px) auto 30px;
+  text-shadow: 0 2px 5px #10213c;
+}
+.campaign-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+}
+.campaign-options .campaign-card {
+  --accent: var(--mint);
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: 0;
+  gap: 0;
+  text-align: left;
+  overflow: hidden;
+  border: 2px solid #7093ac;
+  font-weight: 400;
+}
+.campaign-options .length-36 {
+  --accent: var(--lemon);
+}
+.campaign-options .campaign-card:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  transform: translateY(-3px);
+}
+.campaign-art {
+  background: url('/desk.png') center 48% / cover;
+  height: clamp(136px, 23vh, 234px);
+  border-bottom: 3px solid var(--accent);
+}
+.length-36 .campaign-art {
+  background-image: url('/night.png');
+}
+.campaign-copy {
+  display: grid;
+  align-content: start;
+  padding: 22px 24px 26px;
+  gap: 12px;
+  color: #dbe6f3;
+  line-height: 1.7;
+}
+.campaign-copy strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent);
+  font: 28px/1.25 var(--pixel);
+}
+.campaign-copy svg {
+  width: 24px;
+  height: 24px;
+}
+.campaign-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  margin: 26px auto;
+  font-size: 15px;
+  color: #dbecff;
+}
 .roles {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1339,6 +1405,32 @@ body {
   }
 }
 @media (max-width: 680px) {
+  .campaign header {
+    margin-bottom: 20px;
+  }
+  .campaign-options {
+    grid-template-columns: 1fr;
+    gap: 15px;
+  }
+  .campaign-art {
+    height: clamp(75px, 12vh, 120px);
+  }
+  .campaign-copy {
+    gap: 7px;
+    font-size: 14px;
+    padding: 13px 16px;
+  }
+  .campaign-copy strong {
+    font-size: 22px;
+  }
+  .campaign-note {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    margin: 18px 4px 0;
+    font-size: 14px;
+    text-align: center;
+  }
   .title-screen {
     --x: 0px;
     background-position: 71% center;

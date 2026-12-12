@@ -47,7 +47,7 @@ function gameTitle(g: Game) {
   if (g.mode === 'free') return names.free
   const n = studyDaysOf(g.record.activity)
   if (g.mode === 'study') return '研究活動 · ' + n + ' 日'
-  return n === 10 ? '10 日試玩' : '歷史戰役 · 36 日'
+  return n === 10 ? '歷史戰役 · 10 日試玩' : '歷史戰役 · 36 日'
 }
 function downloadTemplate() {
   const a = document.createElement('a'),
@@ -81,16 +81,79 @@ export function Overlay({ children, close }: { children: ReactNode; close?: () =
     </div>
   )
 }
-type View = 'menu' | 'setup' | 'load' | 'study' | 'research' | 'running'
+type View = 'menu' | 'campaign' | 'setup' | 'load' | 'study' | 'research' | 'running'
+function entryView(): View {
+  if (/^#join(?:=[A-Z0-9]{5,20})?$/i.test(location.hash)) return 'study'
+  if (location.hash === '#research') return 'research'
+  if (location.hash === '#campaign') return 'campaign'
+  if (location.hash === '#pilot') return 'setup'
+  return 'menu'
+}
+function Campaign({
+  choose,
+  back,
+  join,
+}: {
+  choose: (days: StudyDays) => void
+  back: () => void
+  join: () => void
+}) {
+  return (
+    <main className="setup shell campaign">
+      <button className="plain" onClick={back}>
+        <ChevronLeft /> 返回主畫面
+      </button>
+      <header>
+        <small>歷史戰役　/　2019 — 2026</small>
+        <h1>選擇戰役天數</h1>
+        <p>兩版都走過六章。每天做一次決定，睡覺後跳到下一個歷史事件。</p>
+      </header>
+      <div className="campaign-options">
+        {([10, 36] as const).map((n) => {
+          const name = n === 10 ? '10 日試玩版' : '36 日完整版'
+          return (
+            <button
+              key={n}
+              className={'paper campaign-card length-' + n}
+              aria-label={name}
+              aria-describedby={'days-info-' + n}
+              onClick={() => choose(n)}
+            >
+              <span className="campaign-art" aria-hidden="true" />
+              <span className="campaign-copy">
+                <strong>
+                  {name} <ArrowRight />
+                </strong>
+                <span id={'days-info-' + n}>
+                  {n === 10
+                    ? '精選 10 個轉折，從疫情到 AI 熱潮。結算後可直接看回顧。'
+                    : '每章 6 個決策日。追蹤消息的後續發展，逐步調整投資與生活計畫。'}
+                </span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="campaign-note">
+        <span>戰役進度只存於本機。參與研究請使用活動代碼。</span>
+        <button onClick={join} className="pilot-join">
+          <ClipboardList /> 加入研究 <ChevronRight />
+        </button>
+      </div>
+    </main>
+  )
+}
 function Setup({
   mode,
   studyDays,
+  fromCampaign,
   join,
   begin,
   back,
 }: {
   mode: Mode
   studyDays: StudyDays
+  fromCampaign: boolean
   join: () => void
   begin: (i: number, seed: number, start: string, quotes?: Quote[]) => void
   back: () => void
@@ -105,15 +168,15 @@ function Setup({
   return (
     <div className="setup shell">
       <button className="plain" onClick={back}>
-        <ChevronLeft /> 返回
+        <ChevronLeft /> {fromCampaign ? '重選戰役天數' : '返回'}
       </button>
       <header>
         <small>
           {mode === 'free'
             ? 'FREE PLAY　/　逐日推進'
             : pilot
-              ? '10 日試玩　/　六章精選'
-              : '歷史戰役　/　六章・36 個決策日'}
+              ? '歷史戰役　/　10 日試玩版'
+              : '歷史戰役　/　36 日完整版'}
         </small>
         <h1>你想從誰的人生出發？</h1>
         {pilot ? (
@@ -221,7 +284,12 @@ function Setup({
               begin(which, variant ? Math.floor(Math.random() * 1000000) + 1 : 0, date, custom)
             }
           >
-            {pilot ? '開始 10 日試玩' : '開始' + names[mode]} <ArrowRight />
+            {fromCampaign
+              ? '開始 ' + studyDays + ' 日戰役'
+              : pilot
+                ? '開始 10 日試玩'
+                : '開始' + names[mode]}{' '}
+            <ArrowRight />
           </button>
         </div>
       </section>
@@ -229,15 +297,9 @@ function Setup({
   )
 }
 export function App() {
-  const [view, V] = useState<View>(() =>
-      /^#join(?:=[A-Z0-9]{5,20})?$/i.test(location.hash)
-        ? 'study'
-        : location.hash === '#research'
-          ? 'research'
-          : location.hash === '#pilot'
-            ? 'setup'
-            : 'menu',
-    ),
+  const [view, V] = useState<View>(entryView),
+    [invitation, setInvitation] = useState(location.hash),
+    [fromCampaign, setFromCampaign] = useState(false),
     [studyDays, setStudyDays] = useState<StudyDays>(() => (location.hash === '#pilot' ? 10 : 36)),
     [mode, M] = useState<Mode>('story'),
     [g, G] = useState<Game | null>(null),
@@ -248,14 +310,31 @@ export function App() {
     [storageError, storageFlag] = useState(false)
   const syncSeq = useRef(0)
   const [games, setGames] = useState(saves)
+  // A link to another screen in the same tab changes only the URL fragment.
   useEffect(() => {
-    if (
-      (view === 'menu' || view === 'running') &&
-      /^#(?:research|pilot|join(?:=[A-Z0-9]{5,20})?)$/i.test(location.hash)
-    ) {
-      history.replaceState(null, '', location.pathname + location.search)
+    function followLink() {
+      const target = entryView()
+      if (target === 'setup') {
+        M('story')
+        setStudyDays(10)
+        setFromCampaign(false)
+      }
+      if (target === 'menu') setGames(saves())
+      setInvitation(location.hash)
+      info(false)
+      V(target)
     }
-  }, [view])
+    window.addEventListener('hashchange', followLink)
+    return () => window.removeEventListener('hashchange', followLink)
+  }, [])
+  useEffect(() => {
+    let hash = ''
+    if (view === 'research') hash = '#research'
+    if (view === 'study') hash = entryView() === 'study' ? location.hash : '#join'
+    if (view === 'campaign' || (view === 'setup' && fromCampaign)) hash = '#campaign'
+    if (view === 'setup' && !fromCampaign && mode === 'story') hash = '#pilot'
+    if (hash !== location.hash) history.replaceState(null, '', location.pathname + location.search + hash)
+  }, [view, fromCampaign, mode])
   const home = () => {
     setGames(saves())
     V('menu')
@@ -268,7 +347,8 @@ export function App() {
     V('running')
     window.scrollTo(0, 0)
   }
-  const setup = (m: Mode, length: StudyDays = 36) => {
+  const setup = (m: Mode, length: StudyDays = 36, campaign = false) => {
+    setFromCampaign(campaign)
     setStudyDays(length)
     M(m)
     V('setup')
@@ -390,8 +470,8 @@ export function App() {
                 <Play fill="currentColor" /> 10 日試玩 <span>個人練習</span>
                 <ChevronRight />
               </button>
-              <button onClick={() => setup('story')}>
-                <Route /> 歷史戰役 <span>36 日完整版</span>
+              <button onClick={() => V('campaign')}>
+                <Route /> 歷史戰役 <span>10 或 36 日</span>
                 <ChevronRight />
               </button>
               <button onClick={() => setup('free')}>
@@ -411,7 +491,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.2　 /　 歷史事件 × 模擬行情</span>
+            <span>V 1.2.1　/　歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>
@@ -423,7 +503,8 @@ export function App() {
           <small>HOW TO PLAY</small>
           <h2>歡迎來到潮港</h2>
           <p>
-            選「10 日試玩」體驗六章精選，或在「歷史戰役」做完 36 次決策。「自由遊玩」可以逐日探索市場。
+            「歷史戰役」可先選 10 日試玩版或 36 日完整版，再選角色。首頁「10
+            日試玩」會直接進入短版選角。「自由遊玩」可以逐日探索市場。
             參與研究請選「加入研究」，由活動代碼指定決策日數。
           </p>
           <p>
@@ -444,12 +525,17 @@ export function App() {
           </button>
         </Overlay>
       )}
+      {view === 'campaign' && (
+        <Campaign choose={(length) => setup('story', length, true)} back={home} join={() => V('study')} />
+      )}
       {view === 'setup' && (
         <Setup
+          key={mode + studyDays}
           mode={mode}
           studyDays={studyDays}
+          fromCampaign={fromCampaign}
           join={() => V('study')}
-          back={home}
+          back={fromCampaign ? () => V('campaign') : home}
           begin={(role, seed, date, quotes) => {
             const list = createMarket(mode, seed, quotes, studyDays),
               start =
@@ -463,7 +549,15 @@ export function App() {
           }}
         />
       )}
-      {view === 'study' && <JoinStudy roles={roles} onJoin={join} onClose={home} />}
+      {view === 'study' && (
+        <JoinStudy
+          key={invitation}
+          roles={roles}
+          onJoin={join}
+          onClose={home}
+          onResearch={() => V('research')}
+        />
+      )}
       {view === 'research' && <ResearchPanel roles={roles} onClose={home} />}
       {view === 'load' && (
         <div className="stage">
