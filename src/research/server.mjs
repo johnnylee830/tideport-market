@@ -1,4 +1,5 @@
-// Single-project collector for an institution-controlled service. No static asset serving.
+// Standalone classroom package. Keep in sync with client.ts without depending on the source tree.
+const VERSION = 'tideport-v2'
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
@@ -26,6 +27,7 @@ function validateRecord(data, participant, activity) {
     a.code !== participant.code ||
     a.group !== participant.arm ||
     a.roleId !== activity.roleId ||
+    activity.version !== VERSION ||
     a.version !== activity.version
   )
     fail('活動或版本不符', 409)
@@ -187,11 +189,13 @@ export function createCollector({ database, password, origins, staticDir }) {
       return { token: key }
     }
     const config = (code) =>
-      identifier(code) ? parse(sql('SELECT config FROM activities WHERE code=?').get(code)?.config) : null
+      identifier(code)
+        ? parse(sql('SELECT config FROM activities WHERE code=?').get(code)?.config)
+        : null
     if (path === '/v1/join') {
       const a = config(body.code)
       if (!a || a.closed) fail('活動不存在或已停止加入', 404)
-      if (a.version !== body.version) fail('活動版本不同，請聯絡研究者', 409)
+      if (a.version !== VERSION || a.version !== body.version) fail('活動版本不同，請聯絡研究者', 409)
       const id = 'P' + randomBytes(9).toString('hex').toUpperCase()
       const group = a.group === 'random' ? (randomInt(2) ? 'A' : 'B') : a.group
       const key = token()
@@ -226,7 +230,7 @@ export function createCollector({ database, password, origins, staticDir }) {
       if (
         !a ||
         !identifier(a.roleId) ||
-        !identifier(a.version) ||
+        a.version !== VERSION ||
         !shortText(a.name, 48) ||
         !a.name.trim() ||
         !['random', 'A', 'B'].includes(a.group)
@@ -258,7 +262,9 @@ export function createCollector({ database, password, origins, staticDir }) {
     if (body.op === 'detail') {
       const records = [],
         waiting = []
-      for (const p of sql('SELECT id,payload FROM participants WHERE code=? ORDER BY rowid').all(a.code)) {
+      for (const p of sql('SELECT id,payload FROM participants WHERE code=? ORDER BY rowid').all(
+        a.code,
+      )) {
         if (p.payload) records.push(parse(p.payload))
         else waiting.push(p.id)
       }
@@ -267,6 +273,7 @@ export function createCollector({ database, password, origins, staticDir }) {
         .map((r) => parse(r.value))
       return { records, waiting, reviews }
     }
+    if (a.version !== VERSION) fail('已封存的活動僅供匯出', 409)
     if (body.op === 'close') {
       sql('UPDATE activities SET config=? WHERE code=?').run(
         JSON.stringify({ ...a, closed: !!body.closed }),

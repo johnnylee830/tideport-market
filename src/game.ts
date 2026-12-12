@@ -1,5 +1,6 @@
 import {
   symbols,
+  STUDY_VERSION,
   type Role,
   type Activity,
   type StudyRecord,
@@ -70,6 +71,8 @@ export type Round = {
   index: number
   count: number
   summary: string
+  destination?: string
+  triggered?: Sym
 }
 export type Game = {
   mode: Mode
@@ -102,7 +105,7 @@ export function newGame(
   const role = roles[roleIndex],
     t = timeNow()
   const id = activity?.participant || crypto.randomUUID()
-  const a = activity || { code: '', group: 'A', roleId: role.id, participant: id, version: 'tideport-v1' }
+  const a = activity || { code: '', group: 'A', roleId: role.id, participant: id, version: STUDY_VERSION }
   const record: StudyRecord = {
     activity: a,
     id,
@@ -161,8 +164,29 @@ export function submitted(g: Game, key: 'pre' | 'post' | 'transfer', answers: An
     key === 'pre' ? 'guide' : key === 'transfer' ? (g.mode === 'study' ? 'post' : 'reflect') : 'reflect'
   return { ...g, phase, record: { ...g.record, [key]: answers, updated: timeNow() } }
 }
-export function move(g: Game, days: Day[], target: number, how: 'sleep' | 'timer' | 'skip' | 'wait'): Game {
+// A target equal to days.length is the final settlement, after the last playable day.
+export function skipTarget(days: Day[], i: number, until: string): number {
+  if (
+    !days[i] ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(until) ||
+    until <= days[i].date ||
+    until > days.at(-1)!.nextDate
+  )
+    return -1
+  const date = new Date(until + 'T00:00:00Z')
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== until) return -1
+  const index = days.findIndex((day) => day.date >= until)
+  return index < 0 ? days.length : index
+}
+export function move(
+  g: Game,
+  days: Day[],
+  target: number,
+  how: 'sleep' | 'timer' | 'skip' | 'wait',
+  pauseOnEvents = true,
+): Game {
   if (!days[g.i] || g.ledger.date !== days[g.i].date || !Number.isInteger(target)) return g
+  if (how === 'skip' && (target <= g.i || target > days.length)) return g
   const d = days[g.i],
     prices = d.close
   const orders = g.ledger.orders
@@ -205,7 +229,11 @@ export function move(g: Game, days: Day[], target: number, how: 'sleep' | 'timer
   const lines: string[] = []
   let count = 0,
     summary = ''
+  let triggered: Sym | undefined
   const stop = g.mode === 'free' ? Math.min(Math.max(g.i + 1, target), days.length) : g.i + 1
+  // A later article can cite the same announcement. Only pause at its first appearance.
+  const pastSources =
+    how === 'skip' && pauseOnEvents ? new Set(days.slice(0, g.i + 1).map((day) => day.news.url)) : null
   for (let k = g.i; k < stop; k++) {
     const r = settle(ledger, days[k])
     ledger = r.ledger
@@ -213,12 +241,15 @@ export function move(g: Game, days: Day[], target: number, how: 'sleep' | 'timer
     count++
     const alert = g.alert
     if (k + 1 >= days.length) break
+    if (how === 'skip' && !pauseOnEvents) continue
     if (alert && Math.abs(rel(days[k].nextClose[alert.sym], days[k].close[alert.sym])) >= alert.pct) {
       summary = alert.sym + ' 已觸發單日漲跌提醒'
+      triggered = alert.sym
       break
     }
     if (k + 1 < stop) {
-      if (days[k + 1].news.url || days[k + 1].chapter !== days[k].chapter) {
+      const source = days[k + 1].news.url
+      if ((source && !pastSources?.has(source)) || days[k + 1].chapter !== days[k].chapter) {
         summary = '新的市場事件已到達'
         break
       }
@@ -231,6 +262,8 @@ export function move(g: Game, days: Day[], target: number, how: 'sleep' | 'timer
   const last = days[g.i + count - 1],
     end = netWorth(ledger, last.nextClose)
   const receipt: Round = { date: last.nextDate, lines, index: g.i, count, start, end, summary }
+  if (how === 'skip') receipt.destination = days[stop - 1].nextDate
+  if (triggered) receipt.triggered = triggered
   const done = g.i + count >= days.length
   const result: Game = {
     ...game,

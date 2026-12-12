@@ -1,5 +1,6 @@
-import type { Activity, StudyRecord } from '../contracts'
-export const VERSION = 'tideport-v1'
+import { STUDY_VERSION, type Activity, type StudyRecord } from '../contracts'
+// Keep the vault key and original activities intact. Only this cohort can collect new observations.
+export const VERSION = STUDY_VERSION
 export type Config = {
   code: string
   name: string
@@ -251,18 +252,33 @@ export async function join(url: string, code: string, roleIds: string[]) {
 }
 
 // Enqueue before network I/O. A newer snapshot includes the entire event prefix.
-const outbox = prefix + 'pending/'
+const outbox = prefix + 'pending/' + VERSION + '/'
 const sends = new Map<string, Promise<string>>()
 const saves = new Map<string, Promise<void>>()
 function accessFor(id: string): Access {
   const raw = localStorage.getItem(prefix + 'member/' + id)
   if (!raw) throw new Error('缺少本機參與憑證')
-  return JSON.parse(raw)
+  const access: Access = JSON.parse(raw)
+  if (access.activity.version !== VERSION || access.activity.participant !== id)
+    throw new Error('此參與憑證不屬於目前活動版本')
+  return access
+}
+function assertMatch(activity: Activity, record: StudyRecord) {
+  if (
+    activity.version !== VERSION ||
+    record.activity.version !== VERSION ||
+    activity.participant !== record.id ||
+    record.activity.participant !== record.id ||
+    activity.code !== record.activity.code ||
+    activity.group !== record.activity.group ||
+    activity.roleId !== record.activity.roleId
+  )
+    throw new Error('參與代號、活動或版本不符')
 }
 async function sendPending(id: string): Promise<string> {
   if (sends.has(id)) return sends.get(id)!
   const send = async () => {
-    const { url, token } = accessFor(id)
+    const { url, token, activity } = accessFor(id)
     while (localStorage.getItem(outbox + id)) {
       const key = localStorage.getItem(outbox + id)!
       const record = await store<StudyRecord>(key)
@@ -270,6 +286,7 @@ async function sendPending(id: string): Promise<string> {
         if (key !== localStorage.getItem(outbox + id)) continue
         throw new Error('找不到待傳資料')
       }
+      assertMatch(activity, record)
       const res = await request<{ events: number }>(url, 'sync', record, token)
       if (record.events.length !== res.events) throw new Error('回收筆數不符')
       if (key === localStorage.getItem(outbox + id)) localStorage.removeItem(outbox + id)
@@ -285,14 +302,15 @@ export async function saveStudy(record: StudyRecord): Promise<string> {
   const id = record.id
   try {
     const { url, activity } = accessFor(id)
-    if (activity.code !== record.activity.code || activity.version !== record.activity.version)
-      throw new Error('活動版本不符')
+    assertMatch(activity, record)
     const snapshot = structuredClone(record)
     const run = (saves.get(id) || Promise.resolve())
       .catch(() => {})
       .then(async () => {
         if (!url) {
-          if (!trial(activity.code).participants.includes(id)) throw new Error('此紀錄已撤回')
+          const config = trial(activity.code)
+          if (config.version !== VERSION || !config.participants.includes(id))
+            throw new Error('此紀錄已撤回或封存')
           await store('record/' + id, { value: await seal(snapshot) })
         } else {
           const key = 'queue/' + id + '/' + uid()

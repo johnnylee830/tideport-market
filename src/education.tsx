@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { BookOpen, ArrowRight, Lightbulb, Check, Flag, SquareArrowOutUpRight } from 'lucide-react'
 import type { Answer, Day } from './contracts'
-import { roles, money, type Game, marks } from './game'
+import { roles, money, type Game, type Round, marks } from './game'
 import { chapters } from './market'
 import { overview } from './finance'
 
@@ -258,11 +258,38 @@ export function Confidence({ value, change }: { value: number; change: (n: numbe
     </div>
   )
 }
-export function Reflection({ onFinish, mandatory }: { onFinish: (s: string) => void; mandatory: boolean }) {
+export function Reflection({
+  onFinish,
+  mandatory,
+  finalRound,
+}: {
+  onFinish: (s: string) => void
+  mandatory: boolean
+  finalRound?: Round
+}) {
   const [v, set] = useState('')
   return (
     <article className="paper pad narrow">
       <small>潮港手記　 /　最後一頁</small>
+      {finalRound && (
+        <aside>
+          <strong className="mint">{finalRound.date}　已完成最終結算</strong>
+          <div>
+            {finalRound.destination && '已快轉 ' + finalRound.count + ' 個交易日。'}期末淨資產{' '}
+            {money(finalRound.end)}
+          </div>
+          {finalRound.lines.length > 0 && (
+            <details>
+              <summary>查看本次成交與收支</summary>
+              {finalRound.lines.map((line, i) => (
+                <span className="statement" key={i}>
+                  {line}
+                </span>
+              ))}
+            </details>
+          )}
+        </aside>
+      )}
       <h2>哪個決定值得再想一次？</h2>
       <label>
         當時你看了哪些消息？哪一件事讓你改變或維持原本的判斷？

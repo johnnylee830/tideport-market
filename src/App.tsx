@@ -21,7 +21,7 @@ import type { Mode, Day, Activity, Quote } from './contracts'
 import { createMarket, exportHistoryTemplate, importHistory } from './market'
 import { roles, money, append, newGame, submitted, type Game, timeNow } from './game'
 import { sound, chime } from './audio'
-import { JoinStudy, ResearchPanel, saveStudy } from './research'
+import { JoinStudy, ResearchPanel, saveStudy, VERSION } from './research'
 import { Assessment, Guide, Reflection, Debrief } from './education'
 import { PlayGame } from './PlayGame'
 const prefix = 'tp-save-1:'
@@ -31,6 +31,7 @@ function saves() {
     .flatMap((k) => {
       try {
         const g = JSON.parse(localStorage.getItem(k)!) as Game
+        if (g?.mode === 'study' && g.record?.activity?.version !== VERSION) return []
         return g?.record ? [g] : []
       } catch {
         return []
@@ -361,7 +362,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.0　 /　 歷史事件 × 模擬行情</span>
+            <span>V 1.1　 /　 歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>
@@ -499,6 +500,7 @@ export function App() {
                 )}
                 {g.phase === 'reflect' && (
                   <Reflection
+                    finalRound={g.mode === 'free' ? g.receipts.at(-1) : undefined}
                     mandatory={g.mode === 'study'}
                     onFinish={(reflection) =>
                       patch({

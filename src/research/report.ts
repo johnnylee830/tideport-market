@@ -1,6 +1,26 @@
-import type { Answer, Code, StudyRecord } from '../contracts'
-import type { Config, Data, Researcher } from './client'
+import type { Answer, StudyRecord } from '../contracts'
+import { VERSION, type Config, type Data } from './client'
 import { sequences, sourceRates, type Observation, type Cell } from './lsa'
+
+export function currentActivityData(activity: Config, data: Data): Data {
+  if (activity.version !== VERSION) return { records: [], waiting: [], reviews: [] }
+  const records = data.records.filter(
+    (r) =>
+      r.activity.version === VERSION &&
+      r.activity.code === activity.code &&
+      r.activity.participant === r.id &&
+      r.activity.roleId === activity.roleId &&
+      (activity.group === 'random' || r.activity.group === activity.group),
+  )
+  const included = new Set(records.map((r) => r.id))
+  return { records, waiting: data.waiting, reviews: data.reviews.filter((r) => included.has(r.id)) }
+}
+
+export function collectionCounts(data: Data) {
+  const segments = selected(data.records, 'all', 'all', false)
+  const actions = segments.reduce((n, s) => n + s.codes.length, 0)
+  return { people: data.records.length + data.waiting.length, actions, pairs: actions - segments.length }
+}
 
 export function observe(record: StudyRecord): Observation[] {
   return record.events.map((e) => ({
@@ -18,7 +38,7 @@ export function observe(record: StudyRecord): Observation[] {
 
 export function selected(records: StudyRecord[], arm: string, chapter: string, collapse: boolean) {
   return records
-    .filter((r) => arm === 'all' || r.activity.group === arm)
+    .filter((r) => r.activity.version === VERSION && (arm === 'all' || r.activity.group === arm))
     .flatMap((r) => {
       const obs = observe(r)
       return sequences(
@@ -218,107 +238,4 @@ export function download(name: string, value: string) {
   link.href = URL.createObjectURL(new Blob([value], { type: mime + ';charset=utf-8' }))
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 10000)
-}
-
-// The preview uses no local or remote participant data. All IDs and exports identify the examples.
-export function demonstration(roleId: string): Researcher {
-  const config: Config = {
-    code: 'DEMO',
-    version: 'demo-v1',
-    roleId,
-    name: '合成紀錄練習場',
-    created: '2026-01-02',
-    closed: true,
-    group: 'random',
-  }
-  const data: Data = {
-    waiting: [],
-    reviews: [],
-    records: Array.from({ length: 12 }, (_, i) => {
-      const group = i % 2 ? 'B' : 'A'
-      const id = 'DEMO-' + String(i + 1).padStart(2, '0')
-      const started = '2026-01-02T00:00:00Z'
-      const r: StudyRecord = {
-        id,
-        started,
-        updated: '2026-01-02T01:00:00Z',
-        activity: { code: 'DEMO', group, participant: id, roleId, version: config.version },
-        completed: i < 10,
-        events: [],
-        pre: [],
-        post: [],
-        decisions: [],
-        reflection: '',
-        transfer: [],
-      }
-      for (let day = 0; day < (r.completed ? 36 : 3 * i - 24); day++) {
-        const codes = ['NSMRPVT', 'NSMPW', 'NSRRPVT', 'NMPW', 'NNRSVPW', 'NMRPT', 'NSMRPW', 'NMPVT'][
-          (day * 3 + i * i + (i % 2)) % 8
-        ]
-        const date = new Date(Date.UTC(2020, 0, 1 + day)).toISOString().slice(0, 10)
-        for (const code of codes)
-          r.events.push({
-            day,
-            date,
-            at: new Date(Date.parse(started) + r.events.length * 9000).toISOString(),
-            index: r.events.length + 1,
-            chapter: Math.floor(day / 6),
-            phase: 'play',
-            code: code as Code,
-            action: '模擬操作 ' + code,
-            detail: '',
-          })
-        r.decisions.push({
-          date,
-          day,
-          action: codes.at(-1) === 'W' ? '維持' : '買入',
-          reason: '示例',
-          confidence: 3,
-          cash: 3000,
-          assets: 5000,
-          positions: {} as StudyRecord['decisions'][number]['positions'],
-        })
-      }
-      const answer = (n: number, section: string) => ({
-        id: section + n,
-        question: '示例題 ' + (n + 1),
-        answer: '合成作答',
-        reason: '練習資料',
-        confidence: 3,
-        score: (i + n) % 3 ? 1 : 0,
-      })
-      r.pre = Array.from({ length: 5 }, (_, j) => answer(j, 'pre'))
-      if (r.completed) {
-        r.post = Array.from({ length: 5 }, (_, j) => answer(j + 1, 'post'))
-        r.transfer = [
-          {
-            id: 'decision',
-            question: '兩週後要付 3,000 元，目前現金 4,000 元。同學認為訂單已確定。',
-            answer: '先保留現金',
-            reason: '群組轉貼同一則報導，還沒看到公司公告。',
-            confidence: 3,
-          },
-          {
-            id: 'revision',
-            question: '公司公告試產，仍未簽約。要調整金額嗎？',
-            answer: '維持原案',
-            reason: '試產有進展，但不等於已經簽約。繳費之前還有支出。',
-            confidence: 4,
-          },
-        ]
-      }
-      return r
-    }),
-  }
-  return {
-    list: async () => [config],
-    detail: async () => structuredClone(data),
-    review: async (_, r) => {
-      data.reviews = [...data.reviews.filter((v) => v.id !== r.id || v.rater !== r.rater), r]
-    },
-    create: async () => '',
-    logout: async () => {},
-    withdraw: async () => {},
-    close: async () => {},
-  }
 }

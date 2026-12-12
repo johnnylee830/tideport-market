@@ -3,13 +3,11 @@ import {
   ArrowLeft,
   ClipboardCheck,
   Download,
-  FlaskConical,
   HardDrive,
   LogOut,
   Radio,
   RefreshCw,
   ShieldCheck,
-  Waypoints,
 } from 'lucide-react'
 import type { Role, Activity, StudyRecord } from '../contracts'
 import {
@@ -24,7 +22,7 @@ import {
   type Data,
   type Review,
 } from './client'
-import { demonstration, download, exportRows, issues, quiz } from './report'
+import { collectionCounts, currentActivityData, download, exportRows, issues, quiz } from './report'
 import { Patterns } from './Patterns'
 import './panel.css'
 
@@ -32,7 +30,15 @@ type Props = { roles: Role[]; onClose: () => void }
 const message = (e: unknown) =>
   e instanceof Error && e.name !== 'TypeError' ? e.message : '請確認網址、伺服器及網路連線'
 const blank: Data = { records: [], waiting: [], reviews: [] }
-function Frame({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+function Frame({
+  title,
+  children,
+  onClose,
+}: {
+  title: string
+  children: ReactNode
+  onClose: () => void
+}) {
   return (
     <main className="tp-research">
       <div className="tp-r-wrap">
@@ -154,19 +160,33 @@ export function JoinStudy({ roles, onJoin, onClose }: Props & { onJoin: (a: Acti
     </Frame>
   )
 }
+function Counts({ data }: { data: Data }) {
+  const { people, actions, pairs } = collectionCounts(data)
+  return (
+    <div className="tp-r-stats tp-r-counts">
+      <div>
+        參與者<b>{people} 人</b>
+      </div>
+      <div>
+        主動行為<b>{actions} 筆</b>
+      </div>
+      <div>
+        行為轉換<b>{pairs} 次</b>
+      </div>
+    </div>
+  )
+}
 export function ResearchPanel({ roles, onClose }: Props) {
   const [url, setURL] = useState(defaultURL),
     [remote, setRemote] = useState(!!defaultURL())
   const [password, setPassword] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
-  const [user, setUser] = useState<Researcher | null>(null),
-    [demo, setDemo] = useState(false)
+  const [user, setUser] = useState<Researcher | null>(null)
   const first = !remote && !localReady()
   const logout = () => {
     void user?.logout().catch(() => {})
     setUser(null)
-    setDemo(false)
     setError('')
     setPassword('')
   }
@@ -179,7 +199,7 @@ export function ResearchPanel({ roles, onClose }: Props) {
           onClose()
         }}
       >
-        <Workspace {...{ roles, user, logout, demo, remote }} />
+        <Workspace {...{ roles, user, logout, remote }} />
       </Frame>
     )
   return (
@@ -222,30 +242,13 @@ export function ResearchPanel({ roles, onClose }: Props) {
             {busy ? '驗證中…' : first ? '建立本機研究空間' : '登入工作站'}
           </button>
         </form>
-        <section className="tp-r-box tp-r-sample">
-          <div className="tp-r-row">
-            <FlaskConical />
-            <b>DEMO　/　12 個合成案例</b>
-          </div>
-          <h2>先讀一遍決策歷程</h2>
+        <section className="tp-r-box">
+          <h2>本頁已載入的研究資料</h2>
+          <Counts data={blank} />
+          <p>尚未登入。登入後才能讀取活動紀錄，以上數字只代表本頁載入量。</p>
           <p>
-            從閱讀消息到確認委託，查看玩家如何比較、查證與修正。可切換章節、比較組別，並練習遮蔽組別的評閱流程。
+            等待真人參與。加入活動後，同一位參與者在同一決策日完成相鄰的兩個主動操作，才會產生第一筆行為轉換。
           </p>
-          <div className="tp-r-path" aria-label="閱讀、來源、比較、試算、觀望">
-            {['N', 'S', 'M', 'R', 'W'].map((c) => (
-              <i key={c}>{c}</i>
-            ))}
-          </div>
-          <button
-            disabled={busy}
-            onClick={() => {
-              setUser(demonstration(roles[0].id))
-              setDemo(true)
-            }}
-          >
-            <Waypoints /> 開啟示範後台
-          </button>
-          <small>所有示例獨立於研究資料庫，離開即清除試評。</small>
         </section>
       </div>
     </Frame>
@@ -256,9 +259,8 @@ function Workspace({
   roles,
   user,
   logout,
-  demo,
   remote,
-}: Pick<Props, 'roles'> & { user: Researcher; logout: () => void; demo: boolean; remote: boolean }) {
+}: Pick<Props, 'roles'> & { user: Researcher; logout: () => void; remote: boolean }) {
   const [configs, setConfigs] = useState<Config[]>([]),
     [code, setCode] = useState(''),
     [data, setData] = useState<Data>(blank)
@@ -267,6 +269,7 @@ function Workspace({
     [error, setError] = useState('')
   const [adding, setAdding] = useState(false),
     [tab, setTab] = useState(0)
+  const [archives, setArchives] = useState<Config[]>([])
   const [roleId, setRole] = useState(roles[0].id),
     [group, setGroup] = useState<Config['group']>('random'),
     [name, setName] = useState('')
@@ -280,11 +283,14 @@ function Workspace({
     setNotice('')
     try {
       const result = await action?.()
-      const all = await user.list()
-      const active = result || target || all[0]?.code || ''
-      const payload = active ? await user.detail(active) : blank
+      const list = await user.list()
+      const all = list.filter((a) => a.version === VERSION)
+      const config = all.find((a) => a.code === (result || target)) ?? all[0]
+      const active = config?.code || ''
+      const payload = config ? currentActivityData(config, await user.detail(active)) : blank
       if (seq.current !== request) return
       setConfigs(all)
+      setArchives(list.filter((a) => a.version !== VERSION))
       setCode(active)
       setData(payload)
       setAdding(!all.length)
@@ -309,9 +315,7 @@ function Workspace({
   return (
     <>
       <div className="tp-r-row">
-        <b className="tp-r-status">
-          {demo ? '示範環境 · 僅供試用' : remote ? '集中回收 · 已登入' : '本機試用 · 私人裝置'}
-        </b>
+        <b className="tp-r-status">{remote ? '集中回收 · 已登入' : '本機試用 · 私人裝置'}</b>
         <button disabled={busy} onClick={() => load(code)}>
           <RefreshCw />
           重新整理
@@ -339,14 +343,19 @@ function Workspace({
               </option>
             ))}
           </select>
-          {!demo && (
-            <button disabled={busy} onClick={() => setAdding(!adding)}>
-              {adding ? '取消新增' : '＋ 建立活動'}
-            </button>
-          )}
+          <button disabled={busy} onClick={() => setAdding(!adding)}>
+            {adding ? '取消新增' : '＋ 建立活動'}
+          </button>
         </div>
       )}
-      {adding && !demo && (
+      {adding && !activity && !error && !busy && (
+        <section className="tp-r-box">
+          <h2>等待真人參與</h2>
+          <Counts data={blank} />
+          <p>本期尚未建立活動。建立代碼後，請參與者從「加入研究」進入。</p>
+        </section>
+      )}
+      {adding && (
         <form
           className="tp-r-box"
           onSubmit={(e) => {
@@ -411,14 +420,12 @@ function Workspace({
             <div className="tp-r-row">
               <strong>{activity.code}</strong>
               <b>{activity.closed ? '停止加入' : '開放加入'}</b>
-              {!demo && (
-                <button
-                  disabled={busy}
-                  onClick={() => load(code, () => user.close(code, !activity.closed))}
-                >
-                  {activity.closed ? '重新開放' : '停止新加入'}
-                </button>
-              )}
+              <button
+                disabled={busy}
+                onClick={() => load(code, () => user.close(code, !activity.closed))}
+              >
+                {activity.closed ? '重新開放' : '停止新加入'}
+              </button>
             </div>
             <small>
               {roles.find((r) => r.id === activity.roleId)?.name}　／　
@@ -434,11 +441,11 @@ function Workspace({
           </div>
           {tab === 0 && (
             <Progress
-              {...{ data, demo, busy }}
+              {...{ data, busy }}
               remove={(id) => load(code, () => user.withdraw(code, id), '已移除此參與者的回收紀錄。')}
             />
           )}
-          {tab === 1 && <Patterns {...{ records, code }} />}
+          {tab === 1 && <Patterns key={code} {...{ records, code }} />}
           {tab === 2 && (
             <Blind
               key={code}
@@ -446,7 +453,8 @@ function Workspace({
               save={(r) => load(code, () => user.review(code, r), '已儲存評閱。')}
             />
           )}
-          {tab === 3 && (
+          {tab === 3 && !records.length && <p>尚未收到參與者紀錄，收到資料後即可匯出。</p>}
+          {tab === 3 && records.length > 0 && (
             <div className="tp-r-box">
               <h2>匯出此活動全部紀錄</h2>
               <p>
@@ -495,6 +503,40 @@ function Workspace({
           )}
         </>
       )}
+      {archives.length > 0 && (
+        <details className="tp-r-box">
+          <summary>舊版活動封存檔</summary>
+          <p>舊版紀錄獨立保存，僅開放原始檔下載，不列入本期統計。</p>
+          {archives.map((a) => (
+            <p key={a.code}>
+              {a.name}　{a.version}　
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true)
+                  try {
+                    const archived = await user.detail(a.code)
+                    download(
+                      a.code + '-archive.json',
+                      JSON.stringify(
+                        { schema: 1, exported: new Date().toISOString(), activity: a, ...archived },
+                        null,
+                        2,
+                      ),
+                    )
+                  } catch (e) {
+                    setError(message(e))
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              >
+                <Download /> 下載封存 JSON
+              </button>
+            </p>
+          ))}
+        </details>
+      )}
       {busy && <p role="status">處理中…</p>}
     </>
   )
@@ -502,49 +544,40 @@ function Workspace({
 function Progress({
   data: { records, reviews, waiting },
   remove,
-  demo,
   busy,
 }: {
   data: Data
   remove: (id: string) => void
-  demo: boolean
   busy: boolean
 }) {
   const [inspect, setInspect] = useState('')
   const selected = records.find((r) => r.id === inspect)
-  const withdraw = (id: string) =>
-    !demo && (
-      <button
-        disabled={busy}
-        onClick={() => {
-          if (
-            window.confirm('撤回 ' + id + ' 的全部回收資料與評閱？此操作無法復原。裝置遊戲存檔須另行清除。')
+  const withdraw = (id: string) => (
+    <button
+      disabled={busy}
+      onClick={() => {
+        if (
+          window.confirm(
+            '撤回 ' + id + ' 的全部回收資料與評閱？此操作無法復原。裝置遊戲存檔須另行清除。',
           )
-            remove(id)
-        }}
-      >
-        撤回
-      </button>
-    )
+        )
+          remove(id)
+      }}
+    >
+      撤回
+    </button>
+  )
   return (
     <>
-      <div className="tp-r-stats">
-        {Object.entries({
-          加入活動: records.length + waiting.length,
-          完成遊戲: records.filter((r) => r.completed).length,
-          待首筆同步: waiting.length,
-          已交評閱: reviews.length,
-        }).map(([k, v]) => (
-          <div key={k}>
-            {k}
-            <b>{v}</b>
-          </div>
-        ))}
-      </div>
+      <Counts data={{ records, reviews, waiting }} />
+      <p>
+        完成遊戲 {records.filter((r) => r.completed).length} 人　·　待首筆同步 {waiting.length}{' '}
+        人　·　已交評閱 {reviews.length} 份
+      </p>
       <div className="tp-r-box">
         <h3>參與進度</h3>
         {!records.length ? (
-          <p>還沒有收到作答。學生加入活動後，請按「重新整理」查收。</p>
+          <p>等待真人操作紀錄。學生加入活動後，請按「重新整理」查收。</p>
         ) : (
           <div className="tp-r-scroll">
             <table>

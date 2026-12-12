@@ -76,13 +76,14 @@ export function Patterns({ records, code }: { records: StudyRecord[]; code: stri
   const svg = useRef<SVGSVGElement>(null)
   const { units, matrix, comparison } = useMemo(() => {
     const units = selected(records, arm, chapter, merge)
+    if (!units.some((u) => u.codes.length >= 2)) return { units, matrix: null, comparison: [] }
     return {
       units,
       matrix: lagOne(units.map((u) => u.codes)),
       comparison: ['A', 'B'].map((g) => rateSummary(records, g, chapter, merge)),
     }
   }, [records, arm, chapter, merge])
-  const flat = matrix.cells.flat()
+  const flat = matrix?.cells.flat() ?? []
   const edges = flat
     .filter(
       (c) =>
@@ -124,191 +125,213 @@ export function Patterns({ records, code }: { records: StudyRecord[]; code: stri
             合併連續同類
           </label>
         </div>
-        <h3>閱讀消息後的下一步是查閱來源嗎？</h3>
-        {comparison.map((a, i) => (
-          <div className="tp-r-compare" key={i}>
-            <span>{i ? 'B 提問' : 'A 示範'}</span>
-            <div>
-              <i style={{ width: pct(a.mean ?? 0) }} />
-            </div>
-            <b>{pct(a.mean)}</b>
-            <span>{a.n} 人</span>
-          </div>
-        ))}
-        <p>
-          按人計算 N → S 占所有有後續行為的 N
-          的比例，再取組內平均。沒有分母者不列入。兩組沿用同一章節與合併設定。
-        </p>
-      </div>
-      <div className="tp-r-grid">
-        <div className="tp-r-box">
-          <div className="tp-r-row">
-            <h3>Lag +1　{matrix.total} 次</h3>
-            <select
-              aria-label="矩陣指標"
-              value={metric}
-              onChange={(e) => setMetric(e.target.value as keyof typeof metrics)}
-            >
-              {Object.entries(metrics).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p>橫列是先發行為，直欄是下一步。共 {units.length} 段，跨日、讀檔或中斷後另起一段。</p>
-          <div className="tp-r-scroll">
-            <table className="tp-r-matrix">
-              <thead>
-                <tr>
-                  <th>↓ →</th>
-                  {alphabet.map((c) => (
-                    <th key={c}>{c}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {matrix.cells.map((row, i) => (
-                  <tr key={i}>
-                    <th>{alphabet[i]}</th>
-                    {row.map((c) => {
-                      const n = c[metric],
-                        low = c.expected !== null && c.expected < 5 && c.expected > 0
-                      return (
-                        <td
-                          key={c.to}
-                          title={description(c)}
-                          style={{
-                            background:
-                              'rgba(' +
-                              ((n ?? 0) < 0 ? '244,129,128,' : '68,210,183,') +
-                              (0.43 * Math.abs(n ?? 0)) / max +
-                              ')',
-                          }}
-                        >
-                          {n === null
-                            ? '—'
-                            : metric === 'count'
-                              ? n
-                              : metric === 'probability'
-                                ? pct(n)
-                                : metric === 'adjustedP' && n < 0.001
-                                  ? '<.001'
-                                  : fmt(n)}
-                          {low && metric !== 'count' && metric !== 'probability' && <sup>*</sup>}
-                        </td>
-                      )
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p>
-            — 無法估計　<sup>*</sup> 期望小於 5。p 值用常態近似，依本表可估格數做 Bonferroni 校正。
-          </p>
-          <div className="tp-r-key">
-            {alphabet.map((c) => (
-              <span key={c}>
-                <b>{c}</b> {labels[c]}
-              </span>
-            ))}
-          </div>
-          <div className="tp-r-row">
-            <button onClick={() => download(file + '-transitions.csv', transitions(matrix.cells))}>
-              <Download /> 矩陣 CSV
-            </button>
-            <button disabled={!units.length} onClick={() => download(file + '.sds', sds(units))}>
-              <Download /> GSEQ SDS
-            </button>
-          </div>
-        </div>
-        <div className="tp-r-box">
-          <div className="tp-r-row">
-            <h3>行為轉換圖</h3>
-            <select aria-label="轉換圖篩選" value={filter} onChange={(e) => setFilter(e.target.value)}>
-              <option value="top">最常見的 9 條</option>
-              <option value="z">Z &gt; 1.96，未校正</option>
-              <option value="strict">正向，校正 p &lt; .05 且期望 ≥ 5</option>
-            </select>
-          </div>
-          <svg
-            ref={svg}
-            className="tp-r-network"
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 460 450"
-            role="img"
-            aria-label="行為轉換圖"
-          >
-            <rect width="460" height="450" fill="#101c31" />
-            <defs>
-              <marker
-                id="tideportArrow"
-                markerWidth="8"
-                markerHeight="8"
-                refX="6"
-                refY="4"
-                orient="auto"
-                markerUnits="userSpaceOnUse"
-              >
-                <path d="M0 0L8 4L0 8Z" fill="#ffc36d" />
-              </marker>
-            </defs>
-            {edges.map((c) => (
-              <g
-                key={c.from + c.to}
-                stroke="#ffc36d"
-                fill="none"
-                markerEnd="url(#tideportArrow)"
-                strokeWidth={1 + (3 * c.count) / edges[0].count}
-              >
-                <title>{description(c)}</title>
-                {arrow(c)}
-              </g>
-            ))}
-            {alphabet.map((c) => (
-              <g key={c}>
-                <circle
-                  cx={point(c).x}
-                  cy={point(c).y}
-                  r="20"
-                  fill="#172945"
-                  stroke="#6ef1cd"
-                  strokeWidth="2"
-                />
-                <text
-                  x={point(c).x}
-                  y={point(c).y + 7}
-                  fill="#6ef1cd"
-                  fontSize="21"
-                  textAnchor="middle"
-                  fontFamily="monospace"
-                >
-                  {c}
-                </text>
-              </g>
-            ))}
-            {!edges.length && (
-              <text x="230" y="223" textAnchor="middle" fill="#ddd">
-                尚無符合條件的轉換
-              </text>
+        {!matrix && (
+          <>
+            <h3>尚無可分析的行為轉換</h3>
+            <p>
+              {!records.length
+                ? '等待真人操作紀錄。'
+                : '目前篩選範圍內有 ' +
+                  units.reduce((n, u) => n + u.codes.length, 0) +
+                  ' 筆主動行為、0 次轉換。'}
+              同一位參與者在同一決策日連續操作兩次後，請按「重新整理」。斷線或續玩會另起一段。
+            </p>
+          </>
+        )}
+        {comparison.some((a) => a.n > 0) && (
+          <>
+            <h3>閱讀消息後的下一步是查閱來源嗎？</h3>
+            {comparison.map((a, i) =>
+              a.mean === null ? null : (
+                <div className="tp-r-compare" key={i}>
+                  <span>{i ? 'B 提問' : 'A 示範'}</span>
+                  <div>
+                    <i style={{ width: pct(a.mean) }} />
+                  </div>
+                  <b>{pct(a.mean)}</b>
+                  <span>{a.n} 人</span>
+                </div>
+              ),
             )}
-          </svg>
-          <p>線越粗次數越高。不同組圖形僅供探索，不能據此認定組間差異。</p>
-          <details>
-            <summary>查看 {edges.length} 條路徑</summary>
-            {edges.map((c) => (
-              <p key={c.from + c.to}>{description(c)}</p>
-            ))}
-          </details>
-          <button
-            disabled={!edges.length}
-            onClick={() => download(file + '-' + filter + '.svg', svg.current!.outerHTML)}
-          >
-            <Download /> 下載 SVG
-          </button>
-        </div>
+            <p>
+              按人計算 N → S 占所有有後續行為的 N
+              的比例，再取組內平均。沒有分母者不列入。兩組沿用同一章節與合併設定。
+            </p>
+          </>
+        )}
       </div>
+      {matrix && (
+        <div className="tp-r-grid">
+          <div className="tp-r-box">
+            <div className="tp-r-row">
+              <h3>Lag +1　{matrix.total} 次</h3>
+              <select
+                aria-label="矩陣指標"
+                value={metric}
+                onChange={(e) => setMetric(e.target.value as keyof typeof metrics)}
+              >
+                {Object.entries(metrics).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p>橫列是先發行為，直欄是下一步。共 {units.length} 段，跨日、讀檔或中斷後另起一段。</p>
+            <div className="tp-r-scroll">
+              <table className="tp-r-matrix">
+                <thead>
+                  <tr>
+                    <th>↓ →</th>
+                    {alphabet.map((c) => (
+                      <th key={c}>{c}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrix.cells.map((row, i) => (
+                    <tr key={i}>
+                      <th>{alphabet[i]}</th>
+                      {row.map((c) => {
+                        const n = c[metric],
+                          low = c.expected !== null && c.expected < 5 && c.expected > 0
+                        return (
+                          <td
+                            key={c.to}
+                            title={description(c)}
+                            style={{
+                              background:
+                                'rgba(' +
+                                ((n ?? 0) < 0 ? '244,129,128,' : '68,210,183,') +
+                                (0.43 * Math.abs(n ?? 0)) / max +
+                                ')',
+                            }}
+                          >
+                            {n === null
+                              ? '—'
+                              : metric === 'count'
+                                ? n
+                                : metric === 'probability'
+                                  ? pct(n)
+                                  : metric === 'adjustedP' && n < 0.001
+                                    ? '<.001'
+                                    : fmt(n)}
+                            {low && metric !== 'count' && metric !== 'probability' && <sup>*</sup>}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p>
+              — 無法估計　<sup>*</sup> 期望小於 5。p 值用常態近似，依本表可估格數做 Bonferroni 校正。
+            </p>
+            <div className="tp-r-key">
+              {alphabet.map((c) => (
+                <span key={c}>
+                  <b>{c}</b> {labels[c]}
+                </span>
+              ))}
+            </div>
+            <div className="tp-r-row">
+              <button onClick={() => download(file + '-transitions.csv', transitions(matrix.cells))}>
+                <Download /> 矩陣 CSV
+              </button>
+              <button disabled={!units.length} onClick={() => download(file + '.sds', sds(units))}>
+                <Download /> GSEQ SDS
+              </button>
+            </div>
+          </div>
+          <div className="tp-r-box">
+            <div className="tp-r-row">
+              <h3>行為轉換圖</h3>
+              <select aria-label="轉換圖篩選" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                <option value="top">最常見的 9 條</option>
+                <option value="z">Z &gt; 1.96，未校正</option>
+                <option value="strict">正向，校正 p &lt; .05 且期望 ≥ 5</option>
+              </select>
+            </div>
+            {!edges.length ? (
+              <p>尚無符合這項篩選條件的轉換。</p>
+            ) : (
+              <>
+                <svg
+                  ref={svg}
+                  className="tp-r-network"
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 460 450"
+                  role="img"
+                  aria-label="行為轉換圖"
+                >
+                  <rect width="460" height="450" fill="#101c31" />
+                  <defs>
+                    <marker
+                      id="tideportArrow"
+                      markerWidth="8"
+                      markerHeight="8"
+                      refX="6"
+                      refY="4"
+                      orient="auto"
+                      markerUnits="userSpaceOnUse"
+                    >
+                      <path d="M0 0L8 4L0 8Z" fill="#ffc36d" />
+                    </marker>
+                  </defs>
+                  {edges.map((c) => (
+                    <g
+                      key={c.from + c.to}
+                      stroke="#ffc36d"
+                      fill="none"
+                      markerEnd="url(#tideportArrow)"
+                      strokeWidth={1 + (3 * c.count) / edges[0].count}
+                    >
+                      <title>{description(c)}</title>
+                      {arrow(c)}
+                    </g>
+                  ))}
+                  {alphabet.map((c) => (
+                    <g key={c}>
+                      <circle
+                        cx={point(c).x}
+                        cy={point(c).y}
+                        r="20"
+                        fill="#172945"
+                        stroke="#6ef1cd"
+                        strokeWidth="2"
+                      />
+                      <text
+                        x={point(c).x}
+                        y={point(c).y + 7}
+                        fill="#6ef1cd"
+                        fontSize="21"
+                        textAnchor="middle"
+                        fontFamily="monospace"
+                      >
+                        {c}
+                      </text>
+                    </g>
+                  ))}
+                </svg>
+                <p>線越粗次數越高。不同組圖形僅供探索，不能據此認定組間差異。</p>
+                <details>
+                  <summary>查看 {edges.length} 條路徑</summary>
+                  {edges.map((c) => (
+                    <p key={c.from + c.to}>{description(c)}</p>
+                  ))}
+                </details>
+                <button
+                  disabled={!edges.length}
+                  onClick={() => download(file + '-' + filter + '.svg', svg.current!.outerHTML)}
+                >
+                  <Download /> 下載 SVG
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </>
   )
 }

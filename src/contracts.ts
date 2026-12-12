@@ -1,3 +1,4 @@
+export const STUDY_VERSION = 'tideport-v2'
 export const symbols = ['AAPL', 'NVDA', 'TSM', 'KO', 'JPM', 'PFE', 'SPY'] as const
 export type Sym = (typeof symbols)[number]
 export type Prices = Record<Sym, number>

@@ -1,11 +1,61 @@
 import { expect, it, describe } from 'vitest'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { Activity, StudyRecord, Code } from '../src/contracts'
+import { Patterns } from '../src/research/Patterns'
 import type { AddressInfo } from 'node:net'
 import { createCollector } from '../src/research/server.mjs'
 import { lagOne, sequences, sourceRates, sds, type Observation } from '../src/research/lsa'
-import { csv, demonstration, exportRows, selected } from '../src/research/report'
-import { VERSION } from '../src/research/client'
+import { csv, collectionCounts, currentActivityData, exportRows, selected } from '../src/research/report'
+import { VERSION, type Config, type Data } from '../src/research/client'
+
+const testActivity: Activity = {
+  group: 'A',
+  roleId: 'student',
+  participant: 'unit-01',
+  code: 'test',
+  version: VERSION,
+}
+function testRecord(activity: Activity = testActivity): StudyRecord {
+  const date = '2020-01-02',
+    at = '2026-01-01T10:00:00Z'
+  return {
+    activity,
+    id: activity.participant,
+    started: at,
+    updated: at,
+    completed: false,
+    events: (['N', 'S'] as Code[]).map((code, index) => ({
+      code,
+      index,
+      at,
+      date,
+      action: 'test',
+      phase: 'play',
+      day: 0,
+      chapter: 0,
+      detail: '',
+    })),
+    decisions: [
+      {
+        day: 0,
+        date,
+        action: 'wait',
+        cash: 100,
+        assets: 100,
+        confidence: 2,
+        reason: '',
+        positions: {} as StudyRecord['decisions'][number]['positions'],
+      },
+    ],
+    pre: [],
+    post: [],
+    transfer: [],
+    reflection: '',
+  }
+}
 
 describe('研究歷程', () => {
   it('中斷切段、事件去重、合併可切換，略過被動事件', () => {
@@ -68,11 +118,38 @@ describe('研究歷程', () => {
     expect(cells[6][6].z).toBeCloseTo(13.05, 2)
     expect(cells[6][0].z).toBeCloseTo(-6.61, 2)
   })
-  it('CSV 保留負數和多行，保護文字公式，排除非操作事件', async () => {
+  it('CSV 保留負數和多行，保護文字公式，排除非操作事件', () => {
     expect(csv([[' =2+2', -100, 'a"b\nc']])).toBe('\uFEFF"\' =2+2","-100","a""b\nc"\r\n')
-    const sample = await demonstration('student').detail('DEMO')
-    expect(exportRows(sample).participants).toContain('DEMO-01')
-    expect(selected(sample.records, 'A', '0', false)).toHaveLength(36)
+    const sample: Data = { records: [testRecord()], reviews: [], waiting: [] }
+    expect(exportRows(sample).participants).toContain('unit-01')
+    expect(selected(sample.records, 'A', '0', false)).toHaveLength(1)
+  })
+  it('新活動從零開始，排除舊局及跨活動內容，沒有轉換時不產生圖、比率或下載', () => {
+    const config: Config = { ...testActivity, created: '2026-01-01', closed: false, name: 'test' }
+    const earlier = testRecord({ ...testActivity, version: 'tideport-v1', participant: 'old' })
+    const other = testRecord({ ...testActivity, code: 'elsewhere', participant: 'elsewhere' })
+    const fresh = currentActivityData(config, { records: [earlier, other], waiting: [], reviews: [] })
+    expect(collectionCounts(fresh)).toEqual({ people: 0, actions: 0, pairs: 0 })
+    const html = (records: StudyRecord[]) =>
+      renderToStaticMarkup(createElement(Patterns, { records, code: 'test' }))
+    const incomplete = testRecord()
+    incomplete.events.pop()
+    for (const records of [[], [earlier], [incomplete]]) {
+      const output = html(records)
+      expect(output).toContain('尚無可分析的行為轉換')
+      expect(output).not.toMatch(/tp-r-(network|matrix|compare)|下載 SVG|GSEQ SDS|%/)
+    }
+    expect(collectionCounts({ ...fresh, records: [incomplete] })).toEqual({
+      people: 1,
+      actions: 1,
+      pairs: 0,
+    })
+    expect(collectionCounts({ ...fresh, records: [testRecord()] })).toEqual({
+      people: 1,
+      actions: 2,
+      pairs: 1,
+    })
+    expect(html([testRecord()])).toContain('tp-r-network')
   })
 })
 
@@ -113,8 +190,17 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     const id = first.activity.participant
     expect(first.activity.group).toBe('B')
     expect((await post('research', { op: 'detail', code }, first.token)).status).toBe(401)
-    const sample = (await demonstration('student').detail('DEMO')).records[0]
-    const record = { ...sample, id, activity: first.activity }
+    const record = testRecord(first.activity)
+    expect(
+      (
+        await post(
+          'sync',
+          { ...record, activity: { ...record.activity, version: 'tideport-v1' } },
+          first.token,
+        )
+      ).status,
+    ).toBe(409)
+    expect((await op('detail', { code })).data.records).toHaveLength(0)
     expect((await post('sync', record, second.token)).status).toBe(403)
     expect((await post('sync', record, first.token)).status).toBe(200)
     expect((await post('sync', record, first.token)).status).toBe(200)
@@ -122,9 +208,9 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     expect((await post('sync', { ...record, events: record.events.slice(1) }, first.token)).status).toBe(
       409,
     )
-    expect((await op('review', { code, id, rater: '1', scores: [1, 2, 1, 2], note: '示範' })).status).toBe(
-      200,
-    )
+    expect(
+      (await op('review', { code, id, rater: '1', scores: [1, 2, 1, 2], note: '示範' })).status,
+    ).toBe(200)
     const detail = (await op('detail', { code })).data
     expect(detail.records.length).toBe(1)
     expect(detail.reviews.length).toBe(1)

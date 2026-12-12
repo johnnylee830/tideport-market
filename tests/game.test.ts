@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Activity, type Answer, type Day, type Order } from '../src/contracts'
+import { STUDY_VERSION, type Activity, type Answer, type Day, type Order } from '../src/contracts'
 import { cents, netWorth, plan, transact } from '../src/finance'
 import {
   append,
@@ -37,7 +37,13 @@ function freeFrom(date: string) {
   return play(newGame('free', 0, free, 0, undefined, indexOf(free, date)))
 }
 function startStudy(participant: string, group: Activity['group']) {
-  const activity: Activity = { participant, group, code: 'PILOT', roleId: roles[0].id, version: 'test' }
+  const activity: Activity = {
+    participant,
+    group,
+    code: 'PILOT',
+    roleId: roles[0].id,
+    version: STUDY_VERSION,
+  }
   return newGame('study', 0, study, 0, activity)
 }
 function order(game: Game, spec: Order): Game {

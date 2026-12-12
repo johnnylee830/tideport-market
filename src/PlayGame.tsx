@@ -22,7 +22,18 @@ import {
   Play,
   Check,
 } from 'lucide-react'
-import { type Game, move, append, isCheckpoint, num, roles, money, dateShort, rel } from './game'
+import {
+  type Game,
+  move,
+  skipTarget,
+  append,
+  isCheckpoint,
+  num,
+  roles,
+  money,
+  dateShort,
+  rel,
+} from './game'
 import { type Day, type Log, type Sym, symbols } from './contracts'
 import { company, ticker, Color, moveToday, Trading, Portfolio } from './Trading'
 import { chapters } from './market'
@@ -74,11 +85,22 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     [dialog, set] = useState<Dialog>(null),
     [issue, read] = useState(g.i)
   const [until, to] = useState(''),
+    [pauseOnEvents, setPauseOnEvents] = useState(false),
     [filter, only] = useState(false),
     [wait, setWait] = useState(false),
     [auto, continuous] = useState(false)
   const log: Log = (code, action, detail = '') => update((p) => append(p, days[p.i], code, action, detail))
   const receipt = g.receipts.at(-1)
+  const finalDate = days.at(-1)!.nextDate
+  const nextDay = new Date(Date.parse(d.date) + 86400000).toISOString().slice(0, 10)
+  const targetIndex = dialog === 'skip' ? skipTarget(days, g.i, until) : -1
+  const arrival = targetIndex > g.i ? days[targetIndex - 1].nextDate : ''
+  const resumeDate = receipt?.destination && receipt.destination > d.date ? receipt.destination : ''
+  function openCalendar() {
+    if (skipTarget(days, g.i, until) < 0)
+      to(resumeDate || days[Math.min(days.length - 1, g.i + 19)].nextDate)
+    set('skip')
+  }
   const actions = g.record.events.filter((e) => e.day === g.i && e.code !== 'system').length
   const night =
     dialog === 'sleep' || dialog === 'timer' || (g.speed ? g.seconds / g.speed >= 0.72 : actions >= 3)
@@ -120,12 +142,20 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
       patch({ seen: [...new Set([...g.seen, i])] })
     }
   }
-  function advance(how: 'sleep' | 'skip' | 'timer' | 'wait', target = g.i + 1, quiet = false) {
-    const future = move(g, days, target, how)
+  function advance(
+    how: 'sleep' | 'skip' | 'timer' | 'wait',
+    target = g.i + 1,
+    quiet = false,
+    pause = pauseOnEvents,
+  ) {
+    const future = move(g, days, target, how, pause)
+    if (future === g) return
     const last = future.receipts.at(-1)!
     patch(future)
-    choose(days[future.i].news.focus)
-    active(0)
+    if (how !== 'skip') {
+      choose(days[future.i].news.focus)
+      active(0)
+    }
     setWait(false)
     read(future.i)
     set(
@@ -151,6 +181,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
   }, [free, g.seconds, g.speed, dialog, auto, g.i])
   const updateLedger = (ledger: Ledger) => patch({ ledger })
   const pickSpeed = (speed: number) => {
+    if (!speed) continuous(false)
     patch({ speed, seconds: 0 })
     log('system', 'clock', String(speed))
   }
@@ -197,14 +228,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
           <div className="actions">
             {volume}
             {free && (
-              <button
-                className="square"
-                aria-label="時間設定與快轉"
-                onClick={() => {
-                  to(days[Math.min(days.length - 1, g.i + 20)].date)
-                  set('skip')
-                }}
-              >
+              <button className="square" aria-label="時間設定與快轉" onClick={openCalendar}>
                 <FastForward />
               </button>
             )}
@@ -230,12 +254,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
               {t ? t / 60 + ' 分鐘' : <Pause size={15} />}
             </button>
           ))}
-          <button
-            onClick={() => {
-              to(days[Math.min(days.length - 1, g.i + 20)].date)
-              set('skip')
-            }}
-          >
+          <button onClick={openCalendar}>
             快轉設定 <FastForward size={14} />
           </button>
         </div>
@@ -440,7 +459,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
         </div>
       </div>
       {dialog && (
-        <Overlay close={done}>
+        <Overlay key={dialog + '-' + g.i} close={done}>
           {dialog === 'pause' && (
             <>
               <small>PAUSE　 /　已暫停</small>
@@ -545,60 +564,86 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
           )}
           {dialog === 'report' && receipt && (
             <>
-              <div className="morning" aria-hidden="true"></div>
-              <small>
-                {days[receipt.index].date}　→　{receipt.date}
-              </small>
-              <h2>{receipt.summary || '新的早晨'}</h2>
-              {days[receipt.index].chapter !== d.chapter && (
-                <aside>
-                  CH.{d.chapter + 1}　{ch.title} <p>{ch.description}</p>
-                </aside>
-              )}
-              <div className="row">
-                <span>期間淨值變化</span>
-                <strong>
-                  <Color n={receipt.end - receipt.start} value={money(receipt.end - receipt.start)} />
-                </strong>
-              </div>
-              <div className="overnight">
-                {[
-                  ...new Set([
-                    days[receipt.index].news.focus,
-                    ...l.trades
-                      .filter((t) => t.date === days[receipt.index].settleDate)
-                      .map((t) => t.order.sym),
-                    'SPY' as Sym,
-                  ]),
-                ].map((s) => (
-                  <div key={s} className="row">
-                    <span>{company(s, study)}</span>
-                    <span>
-                      {money(days[receipt.index].close[s])} → {money(d.close[s])}
-                    </span>
-                    <Color n={rel(d.close[s], days[receipt.index].close[s])} />
-                  </div>
-                ))}
-              </div>
-              {g.record.decisions.at(-1)?.reason && (
-                <p className="muted">上次的你寫下「{g.record.decisions.at(-1)?.reason}」</p>
-              )}
-              <p>
-                {receipt.lines.length
-                  ? receipt.lines.map((s, i) => (
-                      <span key={i} className="statement">
-                        {s}
+              <div className="calendar-content">
+                <div className="morning" aria-hidden="true"></div>
+                <small>
+                  {days[receipt.index].date}　→　{receipt.date}
+                </small>
+                <h2>{receipt.summary || (receipt.destination ? '已抵達指定日期' : '新的早晨')}</h2>
+                {receipt.destination && (
+                  <p className="mint">
+                    已快轉 {receipt.count} 個交易日{resumeDate && '，原訂抵達 ' + resumeDate}
+                  </p>
+                )}
+                {receipt.triggered && (
+                  <aside>
+                    {receipt.triggered} 單日　{money(days[g.i - 1].close[receipt.triggered])} →{' '}
+                    {money(d.close[receipt.triggered])}
+                    {'　'}
+                    <Color n={rel(d.close[receipt.triggered], days[g.i - 1].close[receipt.triggered])} />
+                  </aside>
+                )}
+                {days[receipt.index].chapter !== d.chapter && (
+                  <aside>
+                    CH.{d.chapter + 1}　{ch.title} <p>{ch.description}</p>
+                  </aside>
+                )}
+                <div className="row">
+                  <span>期間淨值變化</span>
+                  <strong>
+                    <Color n={receipt.end - receipt.start} value={money(receipt.end - receipt.start)} />
+                  </strong>
+                </div>
+                <div className="overnight">
+                  {[
+                    ...new Set([
+                      ...(receipt.triggered ? [receipt.triggered] : []),
+                      days[receipt.index].news.focus,
+                      ...l.trades
+                        .filter((t) => t.date === days[receipt.index].settleDate)
+                        .map((t) => t.order.sym),
+                      'SPY' as Sym,
+                    ]),
+                  ].map((s) => (
+                    <div key={s} className="row">
+                      <span>{company(s, study)}</span>
+                      <span>
+                        {money(days[receipt.index].close[s])} → {money(d.close[s])}
                       </span>
-                    ))
-                  : '期間沒有成交或到期收支，原有持股照常計價。'}
-              </p>
-              <p className="muted">
-                區間漲跌按兩次收盤價比較。新買入部位從實際開盤成交時計算，淨值另含生活收支。
-              </p>
-              <aside>今日快訊　·　{d.news.title}</aside>
-              <button className="primary wide" onClick={done}>
-                開始今天 <ArrowRight />
-              </button>
+                      <Color n={rel(d.close[s], days[receipt.index].close[s])} />
+                    </div>
+                  ))}
+                </div>
+                {g.record.decisions.at(-1)?.reason && (
+                  <p className="muted">上次的你寫下「{g.record.decisions.at(-1)?.reason}」</p>
+                )}
+                <p>
+                  {receipt.lines.length
+                    ? receipt.lines.map((s, i) => (
+                        <span key={i} className="statement">
+                          {s}
+                        </span>
+                      ))
+                    : '期間沒有成交或到期收支，原有持股照常計價。'}
+                </p>
+                <p className="muted">
+                  區間漲跌按兩次收盤價比較。新買入部位從實際開盤成交時計算，淨值另含生活收支。
+                </p>
+                <aside>今日快訊　·　{d.news.title}</aside>
+              </div>
+              <div className="calendar-actions">
+                {free && resumeDate && !l.orders.length && (
+                  <button
+                    className="wide"
+                    onClick={() => advance('skip', skipTarget(days, g.i, resumeDate), false, false)}
+                  >
+                    直接抵達 {resumeDate} <FastForward />
+                  </button>
+                )}
+                <button className="primary wide" onClick={done}>
+                  開始今天 <ArrowRight />
+                </button>
+              </div>
             </>
           )}
           {dialog === 'timer' && (
@@ -622,42 +667,109 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
           )}
           {dialog === 'skip' && (
             <>
-              <small>FREE PLAY　/　時間設定</small>
-              <h2>快轉日曆</h2>
-              <label>
-                睡到指定日期
-                <input
-                  type="date"
-                  min={d.nextDate}
-                  max={days.at(-1)!.nextDate}
-                  value={until}
-                  onChange={(e) => to(e.target.value)}
-                />
-              </label>
-              <p>
-                到新公告、章節切換、支出到期或自訂價格警示時會提早停下。日期遇休市則順延。
-                {g.alert && g.alert.sym + ' 提醒設定為 ±' + g.alert.pct + '%。'}
-              </p>
-              <label className="row">
-                <input type="checkbox" checked={auto} onChange={(e) => continuous(e.target.checked)} />
-                倒數結束後自動過日（只在書桌且無委託和手記時）
-              </label>
-              {l.orders.length > 0 ? (
-                <button className="primary wide" onClick={() => set('sleep')}>
-                  先確認明日委託
-                </button>
-              ) : (
+              <div className="calendar-content">
+                <small>自由遊玩　/　今天 {d.date}</small>
+                <h2>快轉日曆</h2>
+                <label>
+                  睡到指定日期
+                  <input
+                    type="date"
+                    min={nextDay}
+                    max={finalDate}
+                    value={until}
+                    onChange={(e) => to(e.target.value)}
+                  />
+                </label>
+                <div className="calendar-presets">
+                  {[5, 20, 60].map((n) => (
+                    <button
+                      key={n}
+                      disabled={g.i + n > days.length}
+                      onClick={() => to(days[g.i + n - 1].nextDate)}
+                    >
+                      +{n} 日
+                    </button>
+                  ))}
+                  <button onClick={() => to(finalDate)}>結算日</button>
+                </div>
+                <aside aria-live="polite">
+                  {arrival ? (
+                    <>
+                      {arrival !== until && '休市順延　'}
+                      <b className="mint">{arrival}</b>　共 {targetIndex - g.i} 個交易日
+                      {arrival === finalDate && <sub>這是最後結算日。抵達後遊戲結束，進入回顧。</sub>}
+                    </>
+                  ) : (
+                    <>
+                      請選擇 {nextDay} 至 {finalDate} 之間的日期。
+                    </>
+                  )}
+                </aside>
+                <label className="calendar-check">
+                  <input
+                    type="checkbox"
+                    checked={pauseOnEvents}
+                    onChange={(e) => setPauseOnEvents(e.target.checked)}
+                  />
+                  遇到重要事件時暫停
+                </label>
+                <sub>
+                  {pauseOnEvents
+                    ? '有新公告、章節切換、生活支出或價格提醒時先停下。'
+                    : '直接抵達，途中不暫停。收支、利息與持股照常逐日結算。'}
+                </sub>
+                {g.alert && (
+                  <div className="row">
+                    <span>
+                      {g.alert.sym} 單日 ±{g.alert.pct}%
+                    </span>
+                    <button className="plain" onClick={() => patch({ alert: null })}>
+                      清除提醒
+                    </button>
+                  </div>
+                )}
+                {l.orders.length > 0 && (
+                  <aside>
+                    已存委託將於 {d.settleDate} 開盤處理一次。
+                    {l.orders.map((a) => (
+                      <div key={a.sym} className="row">
+                        <b>{a.sym}</b>
+                        {a.side === 'buy' ? '買進 ' + money(a.value) : '賣出 ' + a.value + ' 股'}
+                      </div>
+                    ))}
+                  </aside>
+                )}
+                <label className="calendar-check">
+                  <input
+                    type="checkbox"
+                    checked={auto}
+                    onChange={(e) => {
+                      continuous(e.target.checked)
+                      if (e.target.checked && !g.speed) pickSpeed(60)
+                    }}
+                  />
+                  倒數結束後自動過日
+                </label>
+                <sub>
+                  {g.speed ? '每天 ' + g.speed / 60 + ' 分鐘' : '勾選後啟用每天 1 分鐘'}
+                  ，只在書桌且無委託和手記時生效。
+                </sub>
+              </div>
+              <div className="calendar-actions">
+                {arrival && (
+                  <sub className="calendar-arrival">
+                    {arrival === finalDate ? '最終結算' : '預計抵達'}　{arrival}
+                    {l.orders.length ? '　·　委託 ' + l.orders.length + ' 筆' : ''}
+                  </sub>
+                )}
                 <button
                   className="primary wide"
-                  disabled={!until || until <= d.date || until > days.at(-1)!.nextDate}
-                  onClick={() => {
-                    const i = days.findIndex((x) => x.date >= until)
-                    advance('skip', i < 0 ? days.length : i)
-                  }}
+                  disabled={!arrival}
+                  onClick={() => advance('skip', targetIndex)}
                 >
-                  開始快轉 <FastForward />
+                  {l.orders.length ? '確認委託並快轉' : '開始快轉'} <FastForward />
                 </button>
-              )}
+              </div>
             </>
           )}
           {dialog === 'sleep' && (

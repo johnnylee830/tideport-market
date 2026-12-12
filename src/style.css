@@ -779,10 +779,87 @@ body {
   font-size: 14px;
 }
 .timebar button {
+  min-height: 36px;
   background: none;
   border: 0;
   font-size: 14px;
   padding: 3px;
+}
+.timebar button:last-child {
+  color: var(--mint);
+  padding-inline: 6px;
+  background: #1b3c50;
+}
+.calendar-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.calendar-presets button {
+  font-size: 14px;
+  padding: 8px 0;
+}
+.calendar-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 3px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.calendar-check input {
+  margin: 0;
+  width: 19px;
+  height: 19px;
+  accent-color: var(--mint);
+}
+.modal:has(> .calendar-content) {
+  --inset: clamp(20px, 3vw, 34px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.modal:has(> .calendar-content) .dismiss {
+  z-index: 1;
+  background: #0c1736;
+}
+.calendar-content {
+  overflow: auto;
+  padding: var(--inset) var(--inset) 6px;
+}
+.calendar-content > small {
+  display: block;
+  padding-right: 32px;
+}
+.calendar-actions {
+  flex: none;
+  padding: 0 var(--inset) 18px;
+}
+.calendar-arrival {
+  display: none;
+}
+@media (max-height: 520px) {
+  .calendar-arrival {
+    display: block;
+    text-align: center;
+    color: var(--mint);
+    padding-top: 6px;
+  }
+  .calendar-actions:has(button + button) {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    gap: 12px;
+  }
+  .calendar-actions button {
+    margin-top: 6px;
+  }
+  .calendar-content h2 {
+    margin: 6px 0;
+  }
+  .calendar-content .morning {
+    display: none;
+  }
 }
 .navrow {
   margin: 16px 0;
