@@ -25,6 +25,7 @@ import { sound, chime } from './audio'
 import { JoinStudy, ResearchPanel, saveStudy, VERSION } from './research'
 import { Assessment, Guide, Reflection, Debrief } from './education'
 import { join as enroll, webCloud, hasCloudAccess } from './research/client'
+import { accessChange, generalPolicy } from './research/design'
 import { PlayGame } from './PlayGame'
 const prefix = 'tp-save-1:'
 const shortPrefix = 'tp-save-10:'
@@ -179,7 +180,7 @@ function Setup({
         : undefined
       begin(which, variant ? Math.floor(Math.random() * 1000000) + 1 : 0, date, custom, activity)
     } catch {
-      setIssue('無法連上雲端，尚未開始遊戲。請檢查網路後重試。')
+      setIssue('無法連上雲端，尚未開始遊戲。請檢查網路並重新整理後重試。')
     } finally {
       joiningSet(false)
     }
@@ -293,7 +294,7 @@ function Setup({
           <div className="sharing-panel">
             <strong>通用組 · 免代碼</strong>
             <p>
-              同意後，本局會隨機分派有或無小學堂，並以匿名代號上傳操作時間、閱讀、學堂作答、交易與進度供主持人分析。不傳手記與反思文字。可憑遊戲選單內的代號聯絡主持人撤回。
+              小學堂全數開放，可自由選讀。這局也提供示範與思考題。同意後，系統會以匿名代號上傳操作時間、閱讀、學堂作答、交易與進度供主持人分析。不傳手記與反思文字。可憑遊戲選單內的代號聯絡主持人撤回。
             </p>
             <div className="links">
               <small>不願參與可返回主選單。</small>
@@ -427,6 +428,8 @@ export function App() {
       }
     }
     const list = createMarket(game.mode, game.seed, undefined, studyDaysOf(game.record.activity))
+    if (!game.record.completed && generalPolicy(game.record) === 'legacy')
+      game = append(game, list[game.i], 'system', accessChange)
     open(game.record.completed ? game : append(game, list[game.i], 'system', 'resume'), list)
   }
   useEffect(() => {
@@ -554,7 +557,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.4.1　/　歷史事件 × 模擬行情</span>
+            <span>V 1.4.2　/　歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>

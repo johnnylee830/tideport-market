@@ -1,5 +1,5 @@
 import { designOf, studyDaysOf, type Answer, type EventRow, type StudyRecord } from '../contracts'
-import { detailOf, forced, hasSchool, isSchoolEvent } from './design'
+import { detailOf, forced, generalPolicy, hasSchool, isSchoolEvent } from './design'
 
 const names = {
   headline: '頭條',
@@ -66,7 +66,7 @@ function channel(e: EventRow): Channel {
 /** The grouping key also guards direct export/analysis calls made outside the activity picker. */
 export function cohortOf(r: StudyRecord) {
   const a = r.activity
-  if (a.general) return JSON.stringify([a.code, a.version, a.general, designOf(a)])
+  if (a.general) return JSON.stringify([a.code, a.version, a.general, designOf(a), generalPolicy(r)])
   return JSON.stringify([a.code, a.version, studyDaysOf(a), designOf(a), a.roleId])
 }
 
@@ -173,7 +173,16 @@ export function learning(record: StudyRecord) {
     post = quiz(record.post)
   const change =
     pre !== null && post !== null && record.pre.length === record.post.length ? post - pre : null
-  return { record, visits, orders, reads, pre, post, change, access: hasSchool(record.activity) }
+  return {
+    record,
+    visits,
+    orders,
+    reads,
+    pre,
+    post,
+    change,
+    access: generalPolicy(record) === 'legacy' ? record.activity.group === 'A' : hasSchool(record.activity),
+  }
 }
 export type Learning = ReturnType<typeof learning>
 export function learningSummary(rows: Learning[]) {
@@ -258,7 +267,7 @@ export function learningSummary(rows: Learning[]) {
   }
 }
 export function learningGroups(rows: Learning[]) {
-  return (['A', 'B'] as const).flatMap((group) => {
+  return (['A', 'B', 'open'] as const).flatMap((group) => {
     const members = rows.filter((r) => r.record.activity.group === group)
     return members.length ? [{ group, ...learningSummary(members) }] : []
   })

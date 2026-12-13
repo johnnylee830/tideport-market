@@ -1,4 +1,4 @@
-import { designOf, type Activity, type EventRow, type StudyDesign } from '../contracts'
+import { designOf, type Activity, type EventRow, type StudyDesign, type StudyRecord } from '../contracts'
 
 export const designs = {
   school: {
@@ -23,7 +23,18 @@ export const designs = {
 export function validDesign(a: { design?: StudyDesign }) {
   return a.design === undefined || (typeof a.design === 'string' && Object.hasOwn(designs, a.design))
 }
+export const accessChange = 'general-content-open'
+export function generalPolicy(r: StudyRecord) {
+  if (!r.activity.general) return undefined
+  if (r.activity.group === 'open') return 'open'
+  return r.events.some((e) => e.code === 'system' && e.action === accessChange) ? 'resumed' : 'legacy'
+}
+export const policyNames = { open: '全面開放', legacy: '舊版隨機分組', resumed: '舊版續玩後開放' }
+export function condition(a: Activity) {
+  return a.group === 'open' ? '全面開放' : designs[designOf(a)][a.group]
+}
 export function hasSchool(a: Activity) {
+  if (a.general && a.code === 'GENERAL') return true
   const d = designOf(a)
   return d === 'required' || (d === 'school' && a.group === 'A')
 }
@@ -67,8 +78,7 @@ export function acceptsSchoolEvent(a: Activity, e: EventRow) {
     meta.title.length > 500
   )
     return false
-  if ((forced(e) || meta.required === true) && (designOf(a) !== 'required' || a.group !== 'A'))
-    return false
+  if ((forced(e) || meta.required === true) && (designOf(a) !== 'required' || a.group !== 'A')) return false
   if (e.action === 'lesson-time')
     return (
       e.code === 'system' &&

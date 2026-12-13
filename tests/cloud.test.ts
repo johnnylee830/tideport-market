@@ -10,6 +10,8 @@ import {
   hasCloudAccess,
   join,
 } from '../src/research/client'
+import { generalPolicy, accessChange, hasSchool } from '../src/research/design'
+import { learning } from '../src/research/learning'
 import { currentActivityData, exportRows, selected, issues } from '../src/research/report'
 const config: Config = {
   code: 'GENERAL',
@@ -50,6 +52,28 @@ function player(mode: GeneralMode, role = 0) {
   return move(g, tape, i + 1, 'wait').record
 }
 describe('通用組與正式活動的資料界線', () => {
+  it.each(['10', '36', 'free'] as const)('通用組 %s 不分組，開放課程，按開局條件區隔分析和匯出', (mode) => {
+    const legacy = player(mode, 1)
+    const open: StudyRecord = { ...legacy, activity: { ...legacy.activity, group: 'open' } }
+    const resumed: StudyRecord = {
+      ...legacy,
+      events: [...legacy.events, { ...legacy.events[0], code: 'system', action: accessChange }],
+    }
+    expect(hasSchool(open.activity)).toBe(true)
+    expect(hasSchool(legacy.activity)).toBe(true)
+    expect(learning(legacy).access).toBe(false)
+    expect(learning(resumed).access).toBe(true)
+    expect([open, legacy, resumed].map(generalPolicy)).toEqual(['open', 'legacy', 'resumed'])
+    const data = { records: [open, legacy, resumed], reviews: [], waiting: [] }
+    expect(currentActivityData({ ...config, group: 'open' }, data).records).toHaveLength(3)
+    expect(selected(data.records, 'all', 'all', false)).toEqual([])
+    const csv = exportRows({ ...data, records: [open] })
+    expect(csv.groups).toContain('"open"')
+    expect(csv.events).toContain('"全面開放"')
+    const study = { ...open.activity, general: undefined, code: 'T123456789' }
+    expect(validStudyProgress({ ...open, activity: study })).toBe(false)
+    expect(hasSchool({ ...study, group: 'B' })).toBe(false)
+  })
   it('正式網站只允許雲端加入，舊本機資料不能自動改為雲端存檔', async () => {
     const record = player('10')
     let url = ''

@@ -1,5 +1,5 @@
 import { designOf, studyDaysOf, type StudyDesign, type StudyDays, type StudyRecord } from '../contracts'
-import { designs, forced, isSchoolEvent, validDesign } from './design'
+import { condition, generalPolicy, forced, isSchoolEvent, validDesign } from './design'
 import { cohortOf, learning, learningGroups, learningSummary, proportion, quiz } from './learning'
 export { quiz } from './learning'
 import { VERSION, validStudyDays, validStudyProgress, type Config, type Data } from './client'
@@ -19,7 +19,7 @@ export function currentActivityData(activity: Config, data: Data): Data {
       r.activity.code === activity.code &&
       r.activity.participant === r.id &&
       (activity.code === 'GENERAL' || r.activity.roleId === activity.roleId) &&
-      (activity.group === 'random' || r.activity.group === activity.group),
+      (activity.code === 'GENERAL' || activity.group === 'random' || r.activity.group === activity.group),
   )
   const included = new Set(records.map((r) => r.id))
   return { records, waiting: data.waiting, reviews: data.reviews.filter((r) => included.has(r.id)) }
@@ -130,7 +130,7 @@ export function exportRows(data: Data) {
     r.activity.version,
     r.activity.general === 'free' ? 'free' : studyDaysOf(r.activity),
     designOf(r.activity),
-    designs[designOf(r.activity)][r.activity.group],
+    generalPolicy(r) === 'resumed' ? '舊版續玩後開放' : condition(r.activity),
   ]
   const records = isolated(data.records)
   const rows = records.map(learning)

@@ -43,7 +43,7 @@ import {
   quiz,
 } from './report'
 import { Patterns } from './Patterns'
-import { designs } from './design'
+import { designs, generalPolicy, policyNames } from './design'
 import { StudyMetrics } from './StudyMetrics'
 import './panel.css'
 
@@ -415,8 +415,15 @@ function Workspace({
     [rawData, setData] = useState<Data>(blank)
   const [generalMode, modeSet] = useState<GeneralMode>('10')
   const general = code === 'GENERAL'
+  const [policy, setPolicy] = useState<keyof typeof policyNames>('open')
+  const policies = (Object.keys(policyNames) as (keyof typeof policyNames)[]).map((key) => ({
+    key,
+    records: general ? rawData.records.filter((r) => generalPolicy(r) === key) : [],
+  }))
+  const current = policies.find((p) => p.key === policy && p.records.length) || policies[0]
+  const open = general && current.key === 'open'
   const data = general
-    ? { ...rawData, records: rawData.records.filter((r) => r.activity.general === generalMode) }
+    ? { ...rawData, records: current.records.filter((r) => r.activity.general === generalMode) }
     : rawData
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
@@ -440,7 +447,8 @@ function Workspace({
     : activity && studyDaysOf(activity)
   const dayLabel = generalMode === 'free' && general ? '自由遊玩' : edition(activeDays || 10)
   const activeDesign = activity ? designOf(activity) : 'school'
-  const file = code + '-' + (general ? generalMode : activeDays + 'd') + '-' + activeDesign
+  const file =
+    code + '-' + (general ? current.key + '-' + generalMode : activeDays + 'd') + '-' + activeDesign
   const { records, reviews, waiting } = data
   async function load(
     target?: string,
@@ -468,12 +476,14 @@ function Workspace({
       setEditionFilter(nextFilter)
       setArchives(list.filter((a) => a.version !== VERSION))
       setCode(active)
-      if (active === 'GENERAL' && target !== 'GENERAL')
+      if (active === 'GENERAL' && target !== 'GENERAL') {
+        setPolicy('open')
         modeSet(
           (['10', '36', 'free'] as const).find((mode) =>
-            payload.records.some((r) => r.activity.general === mode),
+            payload.records.some((r) => r.activity.general === mode && generalPolicy(r) === 'open'),
           ) || '10',
         )
+      }
       setData(payload)
       setAdding(!all.length)
       setNotice(success)
@@ -697,13 +707,37 @@ function Workspace({
                 <b>無代碼 · 共 {rawData.records.length} 局</b>
               </div>
               <p>
-                每局自動分派 A 可選學堂或 B 無學堂。僅統計同一模式，每一局使用獨立代號，不代表不重複人數。
+                通用組不分組，所有人都能自由使用小學堂、決策示範與思考題。每局使用獨立代號，各模式分開統計。
               </p>
+              {policies.some((p) => p.key !== 'open' && p.records.length > 0) && (
+                <>
+                  <div className="tp-r-row">
+                    {policies.map(
+                      ({ key, records }) =>
+                        (key === 'open' || records.length > 0) && (
+                          <button
+                            key={key}
+                            aria-pressed={current.key === key}
+                            onClick={() => {
+                              setPolicy(key)
+                              modeSet(records[0]?.activity.general ?? '10')
+                            }}
+                          >
+                            {policyNames[key]}　{records.length} 局
+                          </button>
+                        ),
+                    )}
+                  </div>
+                  <small>
+                    舊版紀錄單獨統計。跨版本續玩保留原分組，續玩後開放全部內容，不適合用於比較組別效果。
+                  </small>
+                </>
+              )}
               <div className="tp-r-row">
                 {(['10', '36', 'free'] as const).map((m) => (
                   <button key={m} aria-pressed={generalMode === m} onClick={() => modeSet(m)}>
                     {m === 'free' ? '自由遊玩' : m + ' 日'}　
-                    {rawData.records.filter((r) => r.activity.general === m).length} 局
+                    {current.records.filter((r) => r.activity.general === m).length} 局
                   </button>
                 ))}
               </div>
@@ -746,15 +780,16 @@ function Workspace({
           </div>
           {tab === 0 && (
             <Progress
-              key={code + dayLabel}
+              key={file}
               {...{ data, busy, general }}
               remove={(id) => load(code, () => user.withdraw(code, id), '已移除此參與者的回收紀錄。')}
             />
           )}
           {tab === 1 && (
             <Patterns
-              key={code + dayLabel}
+              key={file}
               free={general && generalMode === 'free'}
+              policy={general ? current.key : undefined}
               {...{ records, code }}
               design={activeDesign}
               studyDays={activeDays}
@@ -786,7 +821,7 @@ function Workspace({
                   decisions: '交易決策',
                   responses: '測驗與理由',
                   reviews: '評閱分數',
-                  groups: '組別統計',
+                  groups: open ? '通用組統計' : '組別統計',
                   lessons: '主題彙整',
                   visits: '學堂使用',
                   sources: '閱讀管道',
@@ -819,7 +854,13 @@ function Workspace({
                             ...activity,
                             studyDays: general && generalMode === 'free' ? null : activeDays,
                             design: activeDesign,
-                            ...(general ? { general: generalMode } : {}),
+                            ...(general
+                              ? {
+                                  general: generalMode,
+                                  policy: current.key,
+                                  group: open ? 'open' : 'random',
+                                }
+                              : {}),
                           },
                           ...data,
                         },
@@ -833,7 +874,7 @@ function Workspace({
                   完整 JSON
                 </button>
               </div>
-              <p>行為分析頁可依組別、章節與連續操作合併方式下載轉換矩陣、SVG 和 GSEQ SDS。</p>
+              <p>行為分析頁可依章節與連續操作合併方式下載轉換矩陣、SVG 和 GSEQ SDS。</p>
             </div>
           )}
         </>
@@ -938,7 +979,8 @@ function Progress({
           <div className="tp-r-completion">
             <div className="tp-r-row">
               <b>
-                完成率 {((completed.length / total) * 100).toFixed(1)}%（{completed.length}/{total} 人）
+                完成率 {((completed.length / total) * 100).toFixed(1)}%（{completed.length}/{total}{' '}
+                {general ? '局' : '人'}）
               </b>
               {duration && <b>完成時間中位數 {duration}</b>}
             </div>
@@ -959,7 +1001,7 @@ function Progress({
                 <tr>
                   {[
                     '參與代號',
-                    '組別',
+                    general ? '開局條件' : '組別',
                     '決策日',
                     '下一步',
                     '事件',
@@ -979,7 +1021,7 @@ function Progress({
                     <td>
                       <button onClick={() => setInspect(inspect === r.id ? '' : r.id)}>{r.id}</button>
                     </td>
-                    <td>{r.activity.group}</td>
+                    <td>{r.activity.group === 'open' ? '全面開放' : r.activity.group}</td>
                     <td>
                       {r.activity.general === 'free'
                         ? r.decisions.length + ' 次'

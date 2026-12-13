@@ -34,7 +34,8 @@ export function validStudyProgress(record: StudyRecord) {
   if (
     !validStudyDays(record.activity) ||
     !validDesign(record.activity) ||
-    !['A', 'B'].includes(record.activity.group) ||
+    (!['A', 'B'].includes(record.activity.group) &&
+      !(record.activity.general && record.activity.group === 'open')) ||
     record.activity.participant !== record.id
   )
     return false
@@ -66,7 +67,7 @@ export type Config = {
   code: string
   name: string
   roleId: string
-  group: 'random' | 'A' | 'B'
+  group: 'random' | 'A' | 'B' | 'open'
   version: string
   created: string
   closed: boolean
@@ -380,7 +381,7 @@ export async function join(url: string, code: string, roleIds: string[], general
       ...(await request<Omit<Access, 'url'>>(url, 'join', {
         code,
         version: VERSION,
-        ...(general ? { roleId: roleIds[0], accepted: true, general } : {}),
+        ...(general ? { roleId: roleIds[0], accepted: true, general, access: 'open' } : {}),
         supportedStudyDays,
       })),
       url: endpoint(url),
@@ -419,7 +420,7 @@ export async function join(url: string, code: string, roleIds: string[], general
     (general
       ? (general === '10') !== (a.studyDays === 10)
       : code.startsWith('T') !== (a.studyDays === 10)) ||
-    !['A', 'B'].includes(a.group) ||
+    (general ? a.group !== 'open' : !['A', 'B'].includes(a.group)) ||
     !/^P[A-F0-9]{18}$/.test(a.participant) ||
     a.code !== code
   )

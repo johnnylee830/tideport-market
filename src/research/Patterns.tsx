@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { designOf, studyDaysOf, type StudyDesign, type StudyDays, type StudyRecord } from '../contracts'
 import { alphabet, sharedAlphabet, labels, lagOne, sds, type Cell } from './lsa'
-import { designs } from './design'
+import { designs, policyNames } from './design'
 import { download, rateSummary, selected, transitions } from './report'
 
 const metrics = {
@@ -74,13 +74,16 @@ export function Patterns({
   studyDays,
   design = 'guidance',
   free = false,
+  policy,
 }: {
   records: StudyRecord[]
   code: string
   studyDays: StudyDays
   design?: StudyDesign
   free?: boolean
+  policy?: keyof typeof policyNames
 }) {
+  const single = policy === 'open' || policy === 'resumed'
   const [arm, setArm] = useState('all'),
     [chapter, setChapter] = useState('all'),
     [merge, setMerge] = useState(false)
@@ -105,9 +108,11 @@ export function Patterns({
         units.map((u) => u.codes),
         codes,
       ),
-      comparison: ['A', 'B'].map((g) => rateSummary(within, g, chapter, merge, common)),
+      comparison: (single ? ['all'] : ['A', 'B']).map((g) =>
+        rateSummary(within, g, chapter, merge, common),
+      ),
     }
-  }, [records, arm, chapter, merge, common, codes, code, design, studyDays, free])
+  }, [records, arm, chapter, merge, common, codes, code, design, studyDays, free, single])
   const flat = matrix?.cells.flat() ?? []
   const edges = flat
     .filter(
@@ -124,7 +129,7 @@ export function Patterns({
     code,
     free ? 'free' : studyDays + 'd',
     design,
-    arm,
+    policy ? policy + '-' + arm : arm,
     chapter,
     common ? 'common' : 'all',
     merge ? 'merged' : 'raw',
@@ -148,24 +153,28 @@ export function Patterns({
               ))}
             </select>
           </label>
-          <label>
-            矩陣與圖表分組
-            <select value={arm} onChange={(e) => setArm(e.target.value)}>
-              <option value="all">所有組別</option>
-              <option value="A">A　{designs[design].A}</option>
-              <option value="B">B　{designs[design].B}</option>
-            </select>
-          </label>
-          <label>
-            分析範圍
-            <select
-              value={common ? 'common' : 'all'}
-              onChange={(e) => setCommon(e.target.value === 'common')}
-            >
-              <option value="all">所有主動操作</option>
-              <option value="common">只比較共同操作</option>
-            </select>
-          </label>
+          {!single && (
+            <>
+              <label>
+                矩陣與圖表分組
+                <select value={arm} onChange={(e) => setArm(e.target.value)}>
+                  <option value="all">所有組別</option>
+                  <option value="A">A　{designs[design].A}</option>
+                  <option value="B">B　{designs[design].B}</option>
+                </select>
+              </label>
+              <label>
+                分析範圍
+                <select
+                  value={common ? 'common' : 'all'}
+                  onChange={(e) => setCommon(e.target.value === 'common')}
+                >
+                  <option value="all">所有主動操作</option>
+                  <option value="common">只比較共同操作</option>
+                </select>
+              </label>
+            </>
+          )}
           <label className="tp-r-check">
             <input type="checkbox" checked={merge} onChange={(e) => setMerge(e.target.checked)} />
             合併連續同類
@@ -195,18 +204,21 @@ export function Patterns({
             {comparison.map((a, i) =>
               a.mean === null ? null : (
                 <div className="tp-r-compare" key={i}>
-                  <span>{i ? 'B ' + designs[design].B : 'A ' + designs[design].A}</span>
+                  <span>{single ? '通用組' : i ? 'B ' + designs[design].B : 'A ' + designs[design].A}</span>
                   <div>
                     <i style={{ width: pct(a.mean) }} />
                   </div>
                   <b>{pct(a.mean)}</b>
-                  <span>{a.n} 人</span>
+                  <span>
+                    {a.n} {policy ? '局' : '人'}
+                  </span>
                 </div>
               ),
             )}
             <p>
-              按人計算 N → S 占所有有後續行為的 N
-              的比例，再取組內平均。沒有分母者不列入。兩組沿用同一章節與合併設定。
+              {policy
+                ? '按局計算閱讀消息後查閱來源的比例，再取平均。沒有後續操作的閱讀不列入分母。'
+                : '按人計算 N → S 占所有有後續行為的 N 的比例，再取組內平均。沒有分母者不列入。兩組沿用同一章節與合併設定。'}
             </p>
           </>
         )}
@@ -297,7 +309,7 @@ export function Patterns({
                       design,
                       common,
                       code,
-                      arm,
+                      single ? policy : arm,
                       chapter,
                       merge,
                     ),
@@ -333,7 +345,8 @@ export function Patterns({
                   aria-label="行為轉換圖"
                 >
                   <desc>
-                    {free ? '自由遊玩' : studyDays + ' 日活動'}，{designs[design].title}，
+                    {free ? '自由遊玩' : studyDays + ' 日活動'}，
+                    {policy ? policyNames[policy] : designs[design].title}，
                     {common ? '共同操作' : '主動操作'}，共 {matrix.total} 次轉換。
                   </desc>
                   <rect width="460" height="450" fill="#101c31" />
@@ -385,7 +398,7 @@ export function Patterns({
                     </g>
                   ))}
                 </svg>
-                <p>線越粗次數越高。不同組圖形僅供探索，不能據此認定組間差異。</p>
+                <p>線越粗次數越高。{!single && '不同組圖形僅供探索，不能據此認定組間差異。'}</p>
                 <details>
                   <summary>查看 {edges.length} 條路徑</summary>
                   {edges.map((c) => (

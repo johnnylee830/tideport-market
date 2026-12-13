@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { designOf, type StudyDesign } from '../contracts'
 import { type Data, validStudyProgress, VERSION } from './client'
-import { designs } from './design'
+import { designs, generalPolicy } from './design'
 import { cohortOf, learning, learningGroups, percentage, proportion } from './learning'
 
 const score = (n: number | null) => (n === null ? '—' : n.toFixed(2))
@@ -16,11 +16,18 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
     return new Set(valid.map(cohortOf)).size > 1 ? [] : valid.map(learning)
   }, [data, design])
   const groups = learningGroups(rows)
+  const policy = rows.length ? generalPolicy(rows[0].record) : undefined
+  const groupTitle = (group: 'A' | 'B' | 'open') =>
+    group === 'open'
+      ? '通用組 · 全面開放'
+      : policy === 'resumed'
+        ? '原 ' + group + ' 組 · 續玩後開放'
+        : group + '　' + designs[design][group]
   if (!rows.length)
     return (
       <section className="tp-r-box">
         <h2>等待學習紀錄</h2>
-        <p>收到參與者的操作與作答後，這裡會按組別整理學習歷程。</p>
+        <p>收到參與者的操作與作答後，這裡會整理學習歷程。</p>
       </section>
     )
   return (
@@ -46,9 +53,7 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
               <tbody>
                 {groups.map((g) => (
                   <tr key={g.group}>
-                    <th>
-                      {g.group}　{designs[design][g.group]}
-                    </th>
+                    <th>{groupTitle(g.group)}</th>
                     <td>{g.count} 人</td>
                     <td>{g.paired} 人</td>
                     <td>{score(g.pre)}</td>
@@ -69,9 +74,7 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
           <h2>小學堂使用情形</h2>
           {groups.map((g) => (
             <article className="tp-r-response" key={g.group}>
-              <b>
-                {g.group}　{designs[design][g.group]}
-              </b>
+              <b>{groupTitle(g.group)}</b>
               {!g.access ? (
                 <p>這一組沒有小學堂，不列入課程指標。</p>
               ) : !g.visits ? (
@@ -79,8 +82,8 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
               ) : (
                 <>
                   <p>
-                    {g.users} 人進入　·　主動 {g.optional} 次　·　必修 {g.required} 次　·　互動{' '}
-                    {g.interactions} 次
+                    {g.users} {policy ? '局' : '人'}進入　·　主動 {g.optional} 次　·　必修 {g.required}{' '}
+                    次　·　互動 {g.interactions} 次
                   </p>
                   <p>
                     完成 {g.completed} / {g.visits} 次（{percentage(g.completionRate)}）　·　
@@ -128,9 +131,7 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
         <div className="tp-r-grid">
           {groups.map((g) => (
             <div key={g.group}>
-              <h3>
-                {g.group}　{designs[design][g.group]}
-              </h3>
+              <h3>{groupTitle(g.group)}</h3>
               {!g.readings ? (
                 <p>等待主動閱讀紀錄。</p>
               ) : (
@@ -166,7 +167,7 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
               .map((r) => (
                 <details key={r.record.id}>
                   <summary>
-                    {r.record.activity.group} 組　{r.record.id}　·　進入 {r.visits.length} 次
+                    {groupTitle(r.record.activity.group)}　{r.record.id}　·　進入 {r.visits.length} 次
                   </summary>
                   <div className="tp-r-scroll">
                     <table>

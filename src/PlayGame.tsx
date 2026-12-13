@@ -461,11 +461,23 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                     </small>
                     {g.note && <BookmarkCheck size={17} />}
                   </div>
-                  {hint &&
+                  {general && support[d.chapter] ? (
+                    <details className="coach">
+                      <summary>決策示範與思考題</summary>
+                      <p>
+                        <b>示範</b>　{support[d.chapter][0]}
+                      </p>
+                      <p>
+                        <b>想一想</b>　{support[d.chapter][1]}
+                      </p>
+                    </details>
+                  ) : (
+                    hint &&
                     !free &&
-                    ((!study && !general) || designOf(g.record.activity) === 'guidance') && (
+                    (!study || designOf(g.record.activity) === 'guidance') && (
                       <p className="coach">{hint}</p>
-                    )}
+                    )
+                  )}
                   <textarea
                     aria-label="今日手記"
                     rows={2}

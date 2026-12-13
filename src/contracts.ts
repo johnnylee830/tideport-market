@@ -72,7 +72,7 @@ export type Activity = {
   design?: StudyDesign
   studyDays?: StudyDays
   code: string
-  group: Group
+  group: Group | 'open'
   roleId: string
   participant: string
   version: string
