@@ -370,6 +370,7 @@ export async function login(url: string, password: string): Promise<Researcher> 
 }
 type Access = { url: string; token: string; activity: Activity }
 export async function join(url: string, code: string, roleIds: string[], general?: GeneralMode) {
+  if (webCloud() && url !== webCloud()) throw Error('請重新整理後再加入雲端活動')
   if ((code === 'GENERAL') !== !!general || (general && (!url || url !== webCloud())))
     throw Error('請使用研究者提供的活動代碼')
   let access: Access
@@ -443,6 +444,22 @@ function accessFor(id: string): Access {
   )
     throw new Error('此參與憑證不屬於目前活動版本')
   return access
+}
+// Older private saves lack consent for cloud collection. Never enroll them on resume.
+export function hasCloudAccess(record: StudyRecord) {
+  try {
+    const access = accessFor(record.id)
+    return (
+      !!webCloud() &&
+      access.url === webCloud() &&
+      !!access.token &&
+      access.activity.code === record.activity.code &&
+      access.activity.general === record.activity.general &&
+      record.activity.participant === record.id
+    )
+  } catch {
+    return false
+  }
 }
 function assertMatch(activity: Activity, record: StudyRecord) {
   if (

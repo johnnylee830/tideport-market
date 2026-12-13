@@ -24,7 +24,7 @@ import { roles, money, append, newGame, submitted, type Game, timeNow } from './
 import { sound, chime } from './audio'
 import { JoinStudy, ResearchPanel, saveStudy, VERSION } from './research'
 import { Assessment, Guide, Reflection, Debrief } from './education'
-import { join as enroll, webCloud } from './research/client'
+import { join as enroll, webCloud, hasCloudAccess } from './research/client'
 import { PlayGame } from './PlayGame'
 const prefix = 'tp-save-1:'
 const shortPrefix = 'tp-save-10:'
@@ -36,6 +36,7 @@ function saves() {
       try {
         const g = JSON.parse(localStorage.getItem(k)!) as Game
         if (g?.mode === 'study' && g.record?.activity?.version !== VERSION) return []
+        if (webCloud() && !hasCloudAccess(g.record)) return []
         return g?.record?.activity && saveKey(g) === k ? [g] : []
       } catch {
         return []
@@ -165,27 +166,20 @@ function Setup({
     [custom, setData] = useState<Quote[]>(),
     [error, warn] = useState('')
   const [joining, joiningSet] = useState(false),
-    [privatePlay, privateSet] = useState(false),
     [issue, setIssue] = useState('')
-  const cloud = webCloud() && !custom
-  const share = !!cloud && !privatePlay
+  const cloud = webCloud()
   const r = roles[which]
   async function start() {
     if (joining) return
     setIssue('')
     joiningSet(true)
     try {
-      const activity = share
-        ? await enroll(
-            webCloud(),
-            'GENERAL',
-            [r.id],
-            mode === 'free' ? 'free' : studyDays === 10 ? '10' : '36',
-          )
+      const activity = cloud
+        ? await enroll(cloud, 'GENERAL', [r.id], mode === 'free' ? 'free' : studyDays === 10 ? '10' : '36')
         : undefined
       begin(which, variant ? Math.floor(Math.random() * 1000000) + 1 : 0, date, custom, activity)
     } catch {
-      setIssue('無法連上通用組。可重試，或選擇「僅在本機遊玩」。研究活動請用代碼加入。')
+      setIssue('無法連上雲端，尚未開始遊戲。請檢查網路後重試。')
     } finally {
       joiningSet(false)
     }
@@ -262,56 +256,47 @@ function Setup({
                 </select>
               </label>
             </div>
-            <details>
-              <summary>進階選項　/　匯入有權使用的日線資料</summary>
-              <p>
-                需完整日期、七個標的、美元計價、已按拆股調整的開盤及收盤價。僅留在本次分頁，不會上傳。匯入遊戲不留永久存檔。
-              </p>
-              <button onClick={downloadTemplate}>
-                <Download size={16} /> 下載範本
-              </button>
-              <input
-                aria-label="匯入 CSV"
-                type="file"
-                accept=".csv"
-                onChange={async (e) => {
-                  const f = e.target.files?.[0]
-                  if (!f) return
-                  try {
-                    if (f.size > 8000000) throw Error('請選擇 8 MB 以下的行情檔。')
-                    setData(importHistory(await f.text()))
-                    warn('')
-                    variantSet(false)
-                  } catch (err) {
-                    setData(undefined)
-                    warn((err as Error).message)
-                  }
-                }}
-              />
-              {custom && <button onClick={() => setData(undefined)}>取消匯入</button>}
-              <span className="negative">{error}</span>
-            </details>
+            {!cloud && (
+              <details>
+                <summary>進階選項　/　匯入有權使用的日線資料</summary>
+                <p>
+                  需完整日期、七個標的、美元計價、已按拆股調整的開盤及收盤價。僅留在本次分頁，不會上傳。匯入遊戲不留永久存檔。
+                </p>
+                <button onClick={downloadTemplate}>
+                  <Download size={16} /> 下載範本
+                </button>
+                <input
+                  aria-label="匯入 CSV"
+                  type="file"
+                  accept=".csv"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    if (!f) return
+                    try {
+                      if (f.size > 8000000) throw Error('請選擇 8 MB 以下的行情檔。')
+                      setData(importHistory(await f.text()))
+                      warn('')
+                      variantSet(false)
+                    } catch (err) {
+                      setData(undefined)
+                      warn((err as Error).message)
+                    }
+                  }}
+                />
+                {custom && <button onClick={() => setData(undefined)}>取消匯入</button>}
+                <span className="negative">{error}</span>
+              </details>
+            )}
           </>
         )}
         {cloud && (
           <div className="sharing-panel">
-            <strong>{privatePlay ? '僅在本機遊玩' : '通用組 · 不需代碼'}</strong>
+            <strong>通用組 · 免代碼</strong>
             <p>
               同意後，本局會隨機分派有或無小學堂，並以匿名代號上傳操作時間、閱讀、學堂作答、交易與進度供主持人分析。不傳手記與反思文字。可憑遊戲選單內的代號聯絡主持人撤回。
             </p>
             <div className="links">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={privatePlay}
-                  disabled={joining}
-                  onChange={(e) => {
-                    privateSet(e.target.checked)
-                    setIssue('')
-                  }}
-                />{' '}
-                僅在本機遊玩，不上傳
-              </label>
+              <small>不願參與可返回主選單。</small>
               <button type="button" onClick={join} disabled={joining}>
                 有代碼，加入研究
               </button>
@@ -338,7 +323,7 @@ function Setup({
             disabled={joining || (mode === 'free' && (!date || date < '2019-10-01' || date > '2026-12-10'))}
             onClick={start}
           >
-            {joining ? '連線中…' : share ? '同意記錄並' : ''}
+            {joining ? '連線中…' : cloud ? '同意記錄並' : ''}
             {fromCampaign
               ? '開始 ' + studyDays + ' 日戰役'
               : pilot
@@ -569,7 +554,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.4.0　/　歷史事件 × 模擬行情</span>
+            <span>V 1.4.1　/　歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>

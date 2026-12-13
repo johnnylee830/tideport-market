@@ -1,8 +1,15 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { newGame, append, move, roles } from '../src/game'
 import { createMarket } from '../src/market'
 import type { GeneralMode, StudyRecord } from '../src/contracts'
-import { validStudyProgress, VERSION, type Config } from '../src/research/client'
+import {
+  validStudyProgress,
+  VERSION,
+  type Config,
+  CLOUD,
+  hasCloudAccess,
+  join,
+} from '../src/research/client'
 import { currentActivityData, exportRows, selected, issues } from '../src/research/report'
 const config: Config = {
   code: 'GENERAL',
@@ -43,6 +50,26 @@ function player(mode: GeneralMode, role = 0) {
   return move(g, tape, i + 1, 'wait').record
 }
 describe('通用組與正式活動的資料界線', () => {
+  it('正式網站只允許雲端加入，舊本機資料不能自動改為雲端存檔', async () => {
+    const record = player('10')
+    let url = ''
+    const getItem = () => JSON.stringify({ activity: record.activity, url, token: 'test-only' })
+    vi.stubGlobal('location', { hostname: 'johnnylee830.github.io' })
+    vi.stubGlobal('localStorage', { getItem })
+    try {
+      await expect(join('', 'T123456789', ['student'])).rejects.toThrow('雲端活動')
+      expect(hasCloudAccess(record)).toBe(false)
+      url = 'https://example.test'
+      expect(hasCloudAccess(record)).toBe(false)
+      url = CLOUD
+      expect(hasCloudAccess(record)).toBe(true)
+      expect(hasCloudAccess({ ...record, activity: { ...record.activity, code: 'T123456789' } })).toBe(
+        false,
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('不同角色同一模式可共同分析，每局單獨計算，不與研究代碼混合', () => {
     const a = player('10'),
       b = player('10', 1)

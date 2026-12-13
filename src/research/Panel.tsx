@@ -142,6 +142,7 @@ export function JoinStudy({
   )
   const short = /^T[A-F0-9]{9}$/.test(code.trim())
   const full = /^[A-F0-9]{10}$/.test(code.trim())
+  const cloud = webCloud()
   const [url, setURL] = useState(defaultURL),
     [remote, setRemote] = useState(() => !!code || !!defaultURL())
   const [error, setError] = useState(''),
@@ -165,7 +166,7 @@ export function JoinStudy({
           try {
             onJoin(
               await join(
-                remote ? url : '',
+                cloud || (remote ? url : ''),
                 code.trim().toUpperCase(),
                 roles.map((r) => r.id),
               ),
@@ -180,14 +181,8 @@ export function JoinStudy({
         <h2>
           <ClipboardCheck /> 領取個人代號
         </h2>
-        {webCloud() && remote && url === webCloud() ? (
-          <>
-            <p className="tp-r-status">雲端集中回收　·　請輸入老師提供的代碼</p>
-            <details>
-              <summary>其他回收方式</summary>
-              <Connection {...{ busy, url, setURL, remote, setRemote }} />
-            </details>
-          </>
+        {cloud ? (
+          <p className="tp-r-status">輸入老師提供的代碼，紀錄只會存入該活動。</p>
         ) : (
           <Connection {...{ busy, url, setURL, remote, setRemote }} />
         )}
@@ -259,7 +254,7 @@ export function ResearchPanel({ roles, onClose }: Props) {
   const [user, setUser] = useState<Researcher | null>(null)
   const first = !remote && !localReady()
   const cloud = webCloud()
-  const hosted = !!cloud && remote && url === cloud
+  const hosted = !!cloud
   const here = hosted && location.origin === cloud
   useEffect(() => {
     if (!here) return
@@ -329,40 +324,15 @@ export function ResearchPanel({ roles, onClose }: Props) {
           {hosted ? (
             <>
               <p>
-                使用主持人的 ChatGPT 帳號登入，查看通用組或建立研究活動。學生請從首頁「加入研究」輸入代碼。
+                使用主持人的 ChatGPT
+                帳號驗證身分，即可查看通用組和各活動紀錄。學生免登入，有代碼請從首頁「加入研究」。
               </p>
               <button className="tp-r-primary" type="submit" disabled={busy}>
                 {busy ? '正在核對權限…' : '登入雲端研究後台'}
               </button>
-              <details>
-                <summary>本機試用與自設主機</summary>
-                <p>舊的本機活動和資料仍留在原瀏覽器。</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setURL('')
-                    setRemote(false)
-                  }}
-                >
-                  切換到本機試用
-                </button>
-              </details>
             </>
           ) : (
             <>
-              {cloud && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRemote(true)
-                    setURL(cloud)
-                    setPassword('')
-                    setError('')
-                  }}
-                >
-                  改用雲端集中回收
-                </button>
-              )}
               <Connection {...{ busy, url, setURL, remote, setRemote }} />
               <label>
                 {first ? '建立密碼，至少 10 字元' : '研究者密碼'}
@@ -533,7 +503,7 @@ function Workspace({
     <>
       <div className="tp-r-row">
         <b className="tp-r-status">
-          {hosted ? '雲端集中回收 · 已登入' : remote ? '集中回收 · 已登入' : '本機試用 · 私人裝置'}
+          {hosted ? '雲端工作站 · 已登入' : remote ? '集中回收 · 已登入' : '本機試用 · 私人裝置'}
         </b>
         <button disabled={busy} onClick={() => load(code)}>
           <RefreshCw />
