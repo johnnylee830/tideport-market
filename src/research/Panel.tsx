@@ -10,7 +10,15 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
-import { studyDaysOf, type Role, type Activity, type StudyDays, type StudyRecord } from '../contracts'
+import {
+  studyDaysOf,
+  designOf,
+  type StudyDesign,
+  type Role,
+  type Activity,
+  type StudyDays,
+  type StudyRecord,
+} from '../contracts'
 import {
   defaultURL,
   login,
@@ -33,6 +41,8 @@ import {
   quiz,
 } from './report'
 import { Patterns } from './Patterns'
+import { designs } from './design'
+import { StudyMetrics } from './StudyMetrics'
 import './panel.css'
 
 type Props = { roles: Role[]; onClose: () => void }
@@ -183,15 +193,15 @@ export function JoinStudy({
         </label>
         {short || full ? (
           <p aria-live="polite">
-            <strong className="tp-r-status">{edition(short ? 10 : 36)}</strong> 完成 5 題前測後開始遊戲。第{' '}
-            {short ? '3、7' : '3、9、15、21、27、33'} 日需寫下決策理由。 遊戲後有兩次獨立任務、5
-            題後測與反思。
+            <strong className="tp-r-status">{edition(short ? 10 : 36)}</strong> 完成 5
+            題前測後開始遊戲。第 {short ? '3、7' : '3、9、15、21、27、33'} 日需寫下決策理由。
+            遊戲後有兩次獨立任務、5 題後測與反思。
           </p>
         ) : (
           <p>活動代碼會指定 10 日試玩版或 36 日完整版。{studyFlow}</p>
         )}
         <p>
-          活動會保存作答、閱讀與操作時間、交易選擇、決策理由和成果。請勿輸入姓名、學號或聯絡資料。保存期限與撤回方式請參閱主持人提供的說明。
+          活動會分派教學方式，部分組別開放或要求完成小學堂。系統會保存作答、閱讀管道、課程與操作時間、交易選擇、決策理由和成果。請勿輸入姓名、學號或聯絡資料。保存期限與撤回方式請參閱主持人提供的說明。
         </p>
         <p>
           {remote ? '斷線時紀錄暫存在本裝置，恢復連線後自動補送。' : ''}
@@ -330,7 +340,8 @@ function Invitation({ code }: { code: string }) {
         <input aria-label="邀請連結" readOnly value={link} onFocus={(e) => e.target.select()} />
       )}
       <small>
-        連結只會帶入活動代碼。請另行提供研究服務網址，提醒參與者核對後再加入。localhost 網址僅限本機使用。
+        連結只會帶入活動代碼。請另行提供研究服務網址，提醒參與者核對後再加入。localhost
+        網址僅限本機使用。
       </small>
     </div>
   )
@@ -353,6 +364,7 @@ function Workspace({
   const [archives, setArchives] = useState<Config[]>([])
   const [studyDays, setStudyDays] = useState<StudyDays>(10),
     [editionFilter, setEditionFilter] = useState('all')
+  const [design, setDesign] = useState<StudyDesign>('school')
   const [roleId, setRole] = useState(roles[0].id),
     [group, setGroup] = useState<Config['group']>('random'),
     [name, setName] = useState('')
@@ -360,7 +372,8 @@ function Workspace({
   const newActivity = useRef<HTMLButtonElement>(null)
   const activity = configs.find((c) => c.code === code)
   const activeDays = activity && studyDaysOf(activity)
-  const file = code + '-' + activeDays + 'd'
+  const activeDesign = activity ? designOf(activity) : 'school'
+  const file = code + '-' + activeDays + 'd-' + activeDesign
   const { records, reviews, waiting } = data
   async function load(
     target?: string,
@@ -412,7 +425,7 @@ function Workspace({
     // Keep the choices in view when opening and the new activity code in view after submission.
     newActivity.current?.scrollIntoView({ block: adding ? 'start' : 'nearest' })
   }, [adding])
-  const tabs = ['回收進度', '行為分析', '匿名盲評', '資料匯出']
+  const tabs = ['回收進度', '行為分析', '匿名盲評', '資料匯出', '學習成效']
   return (
     <>
       <div className="tp-r-row">
@@ -427,7 +440,7 @@ function Workspace({
       </div>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {configs.length > 0 && (
+      {tab !== 2 && configs.length > 0 && (
         <div className="tp-r-row tp-r-toolbar">
           {new Set(configs.map(studyDaysOf)).size > 1 && (
             <select
@@ -457,7 +470,7 @@ function Workspace({
               .filter((a) => matchesEdition(a, editionFilter))
               .map((a) => (
                 <option key={a.code} value={a.code}>
-                  {edition(studyDaysOf(a))}　{a.name}　{a.code}
+                  {edition(studyDaysOf(a))}　{a.name}　{a.code}　{designs[designOf(a)].title}
                 </option>
               ))}
           </select>
@@ -467,6 +480,8 @@ function Workspace({
             disabled={busy}
             onClick={() => {
               setStudyDays(10)
+              setGroup('random')
+              setDesign('school')
               setAdding(!adding)
             }}
           >
@@ -474,7 +489,7 @@ function Workspace({
           </button>
         </div>
       )}
-      {adding && (
+      {tab !== 2 && adding && (
         <form
           className="tp-r-box"
           onSubmit={(e) => {
@@ -486,6 +501,7 @@ function Workspace({
                 user.create({
                   code: uid().slice(0, 10),
                   studyDays,
+                  design,
                   group,
                   name: name.trim(),
                   roleId,
@@ -523,6 +539,23 @@ function Workspace({
               {' · '}第 {studyDays === 10 ? '3、7' : '3、9、15、21、27、33'} 日填寫決策理由。
             </p>
           </fieldset>
+          <div className="tp-r-design">
+            <label>
+              研究設計
+              <select
+                value={design}
+                onChange={(e) => setDesign(e.target.value as StudyDesign)}
+                disabled={busy}
+              >
+                {Object.entries(designs).map(([id, plan]) => (
+                  <option key={id} value={id}>
+                    {plan.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p aria-live="polite">{designs[design].description}</p>
+          </div>
           <div className="tp-r-row">
             <label>
               活動名稱
@@ -545,17 +578,17 @@ function Workspace({
               </select>
             </label>
             <label>
-              教學方式
+              分派方式
               <select value={group} onChange={(e) => setGroup(e.target.value as Config['group'])}>
                 <option value="random">隨機分派 A 或 B</option>
-                <option value="A">A 示範式</option>
-                <option value="B">B 提問式</option>
+                <option value="A">指定 A 組 · {designs[design].A}</option>
+                <option value="B">指定 B 組 · {designs[design].B}</option>
               </select>
             </label>
           </div>
           <p>兩版都涵蓋六章，包含 5 題前測、2 次獨立任務、5 題後測及反思。</p>
           <p>
-            {VERSION}　活動建立後固定天數、角色與教學方式。兩版都可隨機分派，每人各有一半機率進入 A 或 B。
+            {VERSION}　建立後固定天數、角色、研究設計與分派方式。隨機分派時每人各有一半機率進入 A 或 B。
           </p>
           <button className="tp-r-primary" disabled={busy || !name.trim()}>
             產生活動代碼
@@ -571,21 +604,31 @@ function Workspace({
       )}
       {activity && activeDays && (
         <>
-          <section className="tp-r-box tp-r-activity">
-            <div className="tp-r-row">
-              <strong>{activity.code}</strong>
-              <b className="tp-r-status">{edition(activeDays)}</b>
-              <b>{activity.closed ? '停止加入' : '開放加入'}</b>
-              <button disabled={busy} onClick={() => load(code, () => user.close(code, !activity.closed))}>
-                {activity.closed ? '重新開放' : '停止新加入'}
-              </button>
-            </div>
-            <small>
-              {roles.find((r) => r.id === activity.roleId)?.name}　／　
-              {activity.group === 'random' ? '隨機分派' : activity.group + ' 組'}　／　{activity.version}
-            </small>
-            {remote && !activity.closed && <Invitation key={code} code={code} />}
-          </section>
+          {tab !== 2 && (
+            <section className="tp-r-box tp-r-activity">
+              <div className="tp-r-row">
+                <strong>{activity.code}</strong>
+                <b className="tp-r-status">{edition(activeDays)}</b>
+                <b>{activity.closed ? '停止加入' : '開放加入'}</b>
+                <button
+                  disabled={busy}
+                  onClick={() => load(code, () => user.close(code, !activity.closed))}
+                >
+                  {activity.closed ? '重新開放' : '停止新加入'}
+                </button>
+              </div>
+              <small>
+                {roles.find((r) => r.id === activity.roleId)?.name}　／　
+                {activity.group === 'random' ? '隨機分派' : activity.group + ' 組'}　／　
+                {activity.version}
+              </small>
+              <p>
+                {designs[activeDesign].title}　·　A {designs[activeDesign].A}　／　B{' '}
+                {designs[activeDesign].B}
+              </p>
+              {remote && !activity.closed && <Invitation key={code} code={code} />}
+            </section>
+          )}
           <div className="tp-r-row tp-r-tabs">
             {tabs.map((t, i) => (
               <button key={t} aria-pressed={tab === i} onClick={() => setTab(i)}>
@@ -600,7 +643,10 @@ function Workspace({
               remove={(id) => load(code, () => user.withdraw(code, id), '已移除此參與者的回收紀錄。')}
             />
           )}
-          {tab === 1 && <Patterns key={code} {...{ records, code }} studyDays={activeDays} />}
+          {tab === 1 && (
+            <Patterns key={code} {...{ records, code }} design={activeDesign} studyDays={activeDays} />
+          )}
+          {tab === 4 && <StudyMetrics key={code} data={data} design={activeDesign} />}
           {tab === 2 && (
             <Blind
               key={code}
@@ -613,8 +659,8 @@ function Workspace({
             <div className="tp-r-box">
               <h2>匯出此活動全部紀錄　{edition(activeDays)}</h2>
               <p>
-                含 {records.length} 份已收到的紀錄、{waiting.length} 名尚未送達及 {reviews.length} 份評閱。CSV
-                使用 UTF-8。完整 JSON 包含原始作答，請存放於受控位置。
+                含 {records.length} 份已收到的紀錄、{waiting.length} 名尚未送達及 {reviews.length}{' '}
+                份評閱。CSV 使用 UTF-8。完整 JSON 包含原始作答，請存放於受控位置。
               </p>
               <div className="tp-r-row">
                 {Object.entries({
@@ -623,6 +669,11 @@ function Workspace({
                   decisions: '交易決策',
                   responses: '測驗與理由',
                   reviews: '評閱分數',
+                  groups: '組別統計',
+                  lessons: '主題彙整',
+                  visits: '學堂使用',
+                  sources: '閱讀管道',
+                  revisions: '委託修改',
                 } as const).map(([key, label]) => (
                   <button
                     key={key}
@@ -643,9 +694,9 @@ function Workspace({
                       file + '-archive.json',
                       JSON.stringify(
                         {
-                          schema: 1,
+                          schema: 2,
                           exported: new Date().toISOString(),
-                          activity: { ...activity, studyDays: activeDays },
+                          activity: { ...activity, studyDays: activeDays, design: activeDesign },
                           ...data,
                         },
                         null,
@@ -663,7 +714,7 @@ function Workspace({
           )}
         </>
       )}
-      {archives.length > 0 && (
+      {tab !== 2 && archives.length > 0 && (
         <details className="tp-r-box">
           <summary>舊版活動封存檔</summary>
           <p>舊版紀錄獨立保存，僅開放原始檔下載，不列入本期統計。</p>
@@ -738,7 +789,11 @@ function Progress({
     <button
       disabled={busy}
       onClick={() => {
-        if (window.confirm('撤回 ' + id + ' 的全部回收資料與評閱？此操作無法復原。裝置遊戲存檔須另行清除。'))
+        if (
+          window.confirm(
+            '撤回 ' + id + ' 的全部回收資料與評閱？此操作無法復原。裝置遊戲存檔須另行清除。',
+          )
+        )
           remove(id)
       }}
     >
@@ -749,7 +804,8 @@ function Progress({
     <>
       <Counts data={{ records, reviews, waiting }} />
       <p>
-        完成遊戲 {completed.length} 人　·　待首筆同步 {waiting.length} 人　·　已交評閱 {reviews.length} 份
+        完成遊戲 {completed.length} 人　·　待首筆同步 {waiting.length} 人　·　已交評閱 {reviews.length}{' '}
+        份
       </p>
       <div className="tp-r-box">
         <h3>參與進度</h3>

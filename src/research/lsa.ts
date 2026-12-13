@@ -9,8 +9,14 @@ export const labels = {
   T: '確認交易',
   W: '主動觀望',
   O: '其他操作',
+  F: '查看預告',
+  L: '主動進入學堂',
+  K: '完成課程',
+  Q: '回答檢核',
+  I: '操作教材',
 }
 export const alphabet = Object.keys(labels) as (keyof typeof labels)[]
+export const sharedAlphabet = alphabet.filter((c) => !['L', 'K', 'Q', 'I'].includes(c))
 export type Observation = {
   participant: string
   session: string
@@ -148,10 +154,10 @@ export function sourceRates(segments: Segment[]) {
 }
 
 /** SDIS event data. One observational unit per uninterrupted decision day. */
-export function sds(segments: Segment[]) {
+export function sds(segments: Segment[], codes: readonly string[] = alphabet) {
   return [
     'Event',
-    '($ Behavior = ' + alphabet.join(' ') + ');',
+    '($ Behavior = ' + codes.join(' ') + ');',
     '',
     ...segments
       .filter((s) => s.codes.length)

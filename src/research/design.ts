@@ -1,0 +1,82 @@
+import { designOf, type Activity, type EventRow, type StudyDesign } from '../contracts'
+
+export const designs = {
+  school: {
+    title: '小學堂開放與否',
+    A: '可選學堂',
+    B: '無學堂',
+    description: 'A 組可自行選讀相關教材，B 組不顯示小學堂。其餘教學一致。',
+  },
+  required: {
+    title: '必修與自由選讀',
+    A: '必修學堂',
+    B: '可選學堂',
+    description: '兩組皆可使用小學堂。A 組須完成指定課程，B 組自行選擇是否學習。',
+  },
+  guidance: {
+    title: '示範式與提問式引導',
+    A: '示範式',
+    B: '提問式',
+    description: 'A 組看判斷示範，B 組看引導問題。兩組都不開放小學堂。',
+  },
+} satisfies Record<StudyDesign, { title: string; A: string; B: string; description: string }>
+export function validDesign(a: { design?: StudyDesign }) {
+  return a.design === undefined || (typeof a.design === 'string' && Object.hasOwn(designs, a.design))
+}
+export function hasSchool(a: Activity) {
+  const d = designOf(a)
+  return d === 'required' || (d === 'school' && a.group === 'A')
+}
+export const schoolCodes = new Set(['L', 'K', 'Q', 'I'])
+export const isSchoolEvent = (e: EventRow) =>
+  schoolCodes.has(e.code) || e.action === 'lesson-time' || e.action === '開啟課程目錄'
+type Details = {
+  id?: string
+  title?: string
+  required?: boolean
+  correct?: boolean
+  answer?: number
+  seconds?: number
+  channel?: string
+  value?: number
+}
+export function detailOf(e: EventRow): Details {
+  if (!e.detail?.startsWith('{')) return {}
+  try {
+    return JSON.parse(e.detail) as Details
+  } catch {
+    return {}
+  }
+}
+export function forced(e: EventRow) {
+  return (
+    e.action.startsWith('forced:') || (['L', 'K', 'Q'].includes(e.code) && detailOf(e).required === true)
+  )
+}
+export function acceptsSchoolEvent(a: Activity, e: EventRow) {
+  if (!isSchoolEvent(e)) return true
+  if (!hasSchool(a) || e.phase !== 'play') return false
+  if (e.action === '開啟課程目錄') return e.code === 'system'
+  const meta = detailOf(e)
+  if (
+    typeof meta.id !== 'string' ||
+    !meta.id ||
+    meta.id.length > 150 ||
+    typeof meta.title !== 'string' ||
+    !meta.title ||
+    meta.title.length > 500
+  )
+    return false
+  if ((forced(e) || meta.required === true) && (designOf(a) !== 'required' || a.group !== 'A'))
+    return false
+  if (e.action === 'lesson-time')
+    return (
+      e.code === 'system' &&
+      typeof meta.seconds === 'number' &&
+      Number.isFinite(meta.seconds) &&
+      meta.seconds >= 0
+    )
+  if (e.code === 'I') return Number.isFinite(meta.value)
+  if (e.code === 'Q') return typeof meta.correct === 'boolean' && Number.isInteger(meta.answer)
+  return typeof meta.required === 'boolean'
+}

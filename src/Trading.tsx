@@ -1,9 +1,20 @@
 import { useState } from 'react'
 import { ArrowUpRight, ChevronRight, BellRing, ArrowDownRight } from 'lucide-react'
 import { symbols, type Sym, type Day, type Log } from './contracts'
-import { money, rel, pct, type Game } from './game'
+import { rel, pct, type Game } from './game'
 import { stocks } from './market'
-import { OrderTicket, overview, type Ledger } from './finance'
+import {
+  coverPrice,
+  money,
+  orderText,
+  OrderTicket,
+  overview,
+  positionGain,
+  priceText,
+  sharesText,
+  sideName,
+  type Ledger,
+} from './finance'
 export const company = (s: Sym, study: boolean) => (study ? stocks[s].alias : stocks[s].name)
 export const ticker = (s: Sym, study: boolean) => (study ? 'TP0' + (symbols.indexOf(s) + 1) : s)
 export const moveToday = (d: Day, s: Sym) => rel(d.close[s], (d.history.at(-2)?.close ?? d.open)[s])
@@ -91,8 +102,9 @@ type Props = {
   sym: Sym
   select: (s: Sym) => void
   patch: (p: Partial<Game>) => void
+  learnShort?: () => void
 }
-export function Trading({ game, day, sym, select, log, update, patch }: Props) {
+export function Trading({ game, day, sym, select, log, update, patch, learnShort }: Props) {
   const [range, period] = useState(20),
     [vs, compare] = useState(true)
   const l = game.ledger,
@@ -116,11 +128,13 @@ export function Trading({ game, day, sym, select, log, update, patch }: Props) {
             <span>
               <b>{company(s, study)}</b>
               <sub>
-                {ticker(s, study)} {l.orders.some((o) => o.sym === s) ? '・已擬單' : ''}
+                {ticker(s, study)}{' '}
+                {l.positions[s].shares < 0 ? '・空' : l.positions[s].shares > 0 ? '・多' : ''}{' '}
+                {l.orders.some((o) => o.sym === s) ? '・已擬單' : ''}
               </sub>
             </span>
             <span>
-              {money(day.close[s])}
+              {priceText(day.close[s])}
               <sub>
                 <Color n={moveToday(day, s)} />
               </sub>
@@ -137,7 +151,7 @@ export function Trading({ game, day, sym, select, log, update, patch }: Props) {
         </div>
         <div className="row">
           <h2>{company(sym, study)}</h2>
-          <b className="quote">{money(day.close[sym])}</b>
+          <b className="quote">{priceText(day.close[sym])}</b>
         </div>
         <div className="row muted">
           <span>{day.history.at(-1)?.date} 收盤</span>
@@ -177,9 +191,17 @@ export function Trading({ game, day, sym, select, log, update, patch }: Props) {
         />
         <p className="muted">以期間首日為 0%，顯示累計漲跌幅。上方報價旁為單日漲跌幅。</p>
         <div className="row">
-          <span>持有 {+pos.shares.toFixed(5)} 股</span>
+          <span>
+            {pos.shares < 0 ? '空單' : '持有'} {sharesText(Math.abs(pos.shares))} 股
+          </span>
           <span>均價 {money(pos.cost)}</span>
         </div>
+        {pos.shares < 0 && (
+          <div className="row gold">
+            <span>強制回補價</span>
+            <b>{priceText(coverPrice(pos.cost))}</b>
+          </div>
+        )}
         {game.mode === 'free' && (
           <label className="row">
             <BellRing size={18} /> 快轉提醒
@@ -200,14 +222,17 @@ export function Trading({ game, day, sym, select, log, update, patch }: Props) {
       </section>
       <section className="paper pad">
         <div className="row">
-          <h3>下次開盤委託</h3>
+          <h3>今日現價委託</h3>
           <b className="gold">{ticker(sym, study)}</b>
         </div>
-        <OrderTicket ledger={l} sym={sym} day={day} log={log} onChange={update} />
+        <OrderTicket ledger={l} sym={sym} day={day} log={log} onChange={update} learnShort={learnShort} />
         {l.orders.map((order) => (
-          <button key={order.sym} className="barlink" onClick={() => select(order.sym)}>
-            {company(order.sym, study)}・
-            {order.side === 'buy' ? money(order.value) : order.value + ' 股賣出'} <ChevronRight />
+          <button key={order.sym} className="barlink tf-order" onClick={() => select(order.sym)}>
+            <span>
+              {company(order.sym, study)}
+              <sub>{orderText(order, day.close)}</sub>
+            </span>
+            <ChevronRight />
           </button>
         ))}
       </section>
@@ -229,9 +254,13 @@ export function Portfolio({ game, day, select }: Pick<Props, 'game' | 'day' | 's
           {[
             ['可用現金', o.available],
             ['委託保留', o.reserved],
-            ['證券市值', o.stocks],
+            ['多單市值', o.longs],
+            ['空單回補市值', -o.shorts],
+            ['空單現金擔保', o.margin],
+            ['凍結賣出款', o.proceeds],
             ['定存與公債', o.deposits + o.bonds],
-            ['貸款與欠款', o.debt + o.arrears],
+            ['貸款與生活欠款', o.debt + o.arrears - o.shortDebt],
+            ['回補欠款', o.shortDebt],
             ['未實現損益', o.unrealized],
             ['已實現交易損益', l.realized],
             ['到期支出', o.expenses],
@@ -242,22 +271,31 @@ export function Portfolio({ game, day, select }: Pick<Props, 'game' | 'day' | 's
             </div>
           ))}
         </div>
+        {(o.margin > 0 || o.shortDebt > 0) && (
+          <p className="muted">
+            空單以擔保加凍結賣出款，再扣除回補市值計入淨資產。回補欠款可到銀行的資金日曆補繳。
+          </p>
+        )}
       </section>
-      <section className="paper pad">
-        <h3>持股明細</h3>
-        {!held.length && <p>目前手上沒有股票。留下委託並推進時間，才會於下次開盤成交。</p>}
+      <section className="paper pad tf-positions">
+        <h3>多空部位</h3>
+        {!held.length && <p>目前沒有部位。在市場擬單，睡覺或快轉時確認後就會按當日畫面價成交。</p>}
         {held.map((s) => {
           const p = l.positions[s],
-            gain = day.close[s] - p.cost
+            gain = positionGain(p, day.close[s])
           return (
             <button key={s} className="barlink" onClick={() => select(s)}>
               <span>
-                {company(s, study)}　{+p.shares.toFixed(5)} 股
+                {company(s, study)}　{p.shares < 0 ? '空單' : '多單'} {sharesText(Math.abs(p.shares))} 股
                 <sub>
-                  均價 {money(p.cost)}　市值 {money(day.close[s] * p.shares)}
+                  均價 {money(p.cost)}　{p.shares < 0 ? '回補市值' : '市值'}{' '}
+                  {money(day.close[s] * Math.abs(p.shares))}
                 </sub>
+                {p.shares < 0 && (
+                  <sub className="gold">收盤達 {priceText(coverPrice(p.cost))} 強制回補</sub>
+                )}
               </span>
-              <Color n={gain} value={money(gain * p.shares)} />
+              <Color n={gain} value={money(gain)} />
             </button>
           )
         })}
@@ -268,9 +306,23 @@ export function Portfolio({ game, day, select }: Pick<Props, 'game' | 'day' | 's
             <span>
               {t.date}　{company(t.order.sym, study)}
               <sub>
-                {t.order.side === 'buy' ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
-                {t.order.side === 'buy' ? '買進' : '賣出'} {+t.shares.toFixed(5)} 股 × {money(t.price)}
+                {t.order.side === 'buy' || t.order.side === 'cover' ? (
+                  <ArrowUpRight size={14} />
+                ) : (
+                  <ArrowDownRight size={14} />
+                )}
+                {t.reason === 'forced'
+                  ? '強制回補'
+                  : t.reason === 'final'
+                    ? '期末回補'
+                    : sideName[t.order.side]}{' '}
+                {sharesText(t.shares)} 股 × {priceText(t.price)}
               </sub>
+              {(t.order.side === 'cover' || t.order.side === 'sell') && (
+                <sub>
+                  實現損益 <Color n={t.pnl} value={money(t.pnl)} />
+                </sub>
+              )}
             </span>
             <b>{money(t.amount)}</b>
           </p>

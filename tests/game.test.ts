@@ -115,7 +115,7 @@ describe('六章連續帳戶', () => {
     expect(game.record.events.map((e) => e.index)).toEqual(game.record.events.map((_, i) => i))
   })
 
-  it('跨月訂單在下一次開盤執行，當晚研究紀錄保留成交前部位', () => {
+  it('跨月訂單在當日按可見報價執行，當晚研究紀錄保留成交前部位', () => {
     const day = study[2]
     let game = play(submitted(startStudy('s002', 'A'), 'pre', [answer('p')]))
     game = move(move(game, study, 1, 'sleep'), study, 2, 'sleep')
@@ -125,13 +125,13 @@ describe('六章連續帳戶', () => {
     game = move({ ...game, note: '分散配置', confidence: 4 }, study, 3, 'sleep')
     expect(day.nextDate).not.toBe(day.settleDate)
     expect(game.ledger.trades.map((t) => [t.date, t.price])).toEqual([
-      [day.settleDate, day.nextOpen.AAPL],
-      [day.settleDate, day.nextOpen.SPY],
+      [day.date, day.close.AAPL],
+      [day.date, day.close.SPY],
     ])
     expect(game.ledger.cash).toBe(8900)
     expect(game.ledger.orders).toEqual([])
-    expect(game.ledger.positions.AAPL.shares).toBeCloseTo(600 / day.nextOpen.AAPL, 7)
-    expect(game.ledger.positions.SPY.shares).toBeCloseTo(500 / day.nextOpen.SPY, 7)
+    expect(game.ledger.positions.AAPL.shares).toBeCloseTo(600 / day.close.AAPL, 7)
+    expect(game.ledger.positions.SPY.shares).toBeCloseTo(500 / day.close.SPY, 7)
     expect(game.receipts.at(-1)?.end).toBe(cents(8900 + positionsValue(game, day.nextClose)))
     expect(game.record.decisions[2]).toMatchObject({
       date: day.date,
@@ -150,11 +150,12 @@ describe('六章連續帳戶', () => {
     expect(original.record.decisions).toHaveLength(2)
   })
 
-  it('休市夜買入與隔天賣出分別使用下一個開盤，前一晚不承擔尚未成交的損益', () => {
+  it('休市決策日沿用最後可見報價，隔天賣出使用當日價', () => {
     const start = freeFrom('2020-02-17')
     const buy = move(order(start, { sym: 'TSM', side: 'buy', value: 500 }), free, start.i + 1, 'sleep')
     const [first] = buy.ledger.trades
-    expect(first.date).toBe('2020-02-18')
+    expect(first.date).toBe('2020-02-17')
+    expect(first.price).toBe(free[start.i].close.TSM)
     expect(buy.receipts[0].start).toBe(10000)
     expect(buy.receipts[0].end).toBe(cents(9500 + first.shares * free[buy.i].close.TSM))
     const sell = move(
@@ -163,8 +164,8 @@ describe('六章連續帳戶', () => {
       buy.i + 1,
       'sleep',
     )
-    const sale = cents(first.shares * free[buy.i].nextOpen.TSM)
-    expect(sell.ledger.trades[1]).toMatchObject({ date: '2020-02-19', amount: sale })
+    const sale = cents(first.shares * free[buy.i].close.TSM)
+    expect(sell.ledger.trades[1]).toMatchObject({ date: '2020-02-18', amount: sale })
     expect(sell.ledger.positions.TSM).toEqual({ shares: 0, cost: 0 })
     expect(sell.ledger.cash).toBe(cents(9500 + sale))
     expect(sell.ledger.realized).toBe(cents(sale - 500))
@@ -257,7 +258,7 @@ describe('快轉及自動過日', () => {
     const end = move(order(start, { sym: 'JPM', side: 'buy', value: 1200 }), free, free.length, 'sleep')
     expect(end.phase).toBe('reflect')
     expect(end.i).toBe(free.length - 1)
-    expect(end.ledger.trades[0].date).toBe('2026-12-11')
+    expect(end.ledger.trades[0].date).toBe('2026-12-10')
     expect(end.ledger.date).toBe('2026-12-11')
     expect(end.receipts[0].end).toBe(netWorth(end.ledger, free.at(-1)!.nextClose))
   })

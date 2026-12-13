@@ -1,14 +1,18 @@
-import { studyDaysOf, type Answer, type StudyDays, type StudyRecord } from '../contracts'
+import { designOf, studyDaysOf, type StudyDesign, type StudyDays, type StudyRecord } from '../contracts'
+import { designs, forced, isSchoolEvent, validDesign } from './design'
+import { cohortOf, learning, learningGroups, learningSummary, proportion, quiz } from './learning'
+export { quiz } from './learning'
 import { VERSION, validStudyDays, validStudyProgress, type Config, type Data } from './client'
 import { sequences, sourceRates, type Observation, type Cell } from './lsa'
 
 export function currentActivityData(activity: Config, data: Data): Data {
-  if (activity.version !== VERSION || !validStudyDays(activity))
+  if (activity.version !== VERSION || !validStudyDays(activity) || !validDesign(activity))
     return { records: [], waiting: [], reviews: [] }
   const records = data.records.filter(
     (r) =>
       r.activity.version === VERSION &&
       studyDaysOf(r.activity) === studyDaysOf(activity) &&
+      designOf(r.activity) === designOf(activity) &&
       validStudyProgress(r) &&
       r.activity.code === activity.code &&
       r.activity.participant === r.id &&
@@ -25,30 +29,37 @@ export function collectionCounts(data: Data) {
   return { people: data.records.length + data.waiting.length, actions, pairs: actions - segments.length }
 }
 
-export function observe(record: StudyRecord): Observation[] {
-  return record.events.map((e) => ({
-    participant: record.activity.participant,
-    session: record.id,
-    id: String(e.index),
-    sequence: e.index,
-    day: e.day + '-' + e.date,
-    phase: e.phase,
-    code: e.code,
-    boundary: /^(offline|online|resume|disconnect|reconnect)$/i.test(e.action),
-    exclude: e.phase !== 'play' || e.code === 'system' || e.action.startsWith('forced:'),
-  }))
+export function observe(record: StudyRecord, common = false): Observation[] {
+  return record.events.map((e) => {
+    const skip = forced(e) || (common && isSchoolEvent(e))
+    return {
+      participant: record.activity.participant,
+      session: record.id,
+      id: String(e.index),
+      sequence: e.index,
+      day: e.day + '-' + e.date,
+      phase: e.phase,
+      code: e.code,
+      boundary: skip || /^(offline|online|resume|disconnect|reconnect)$/i.test(e.action),
+      exclude: skip || e.phase !== 'play' || e.code === 'system',
+    }
+  })
 }
-
-export function selected(records: StudyRecord[], arm: string, chapter: string, collapse: boolean) {
-  return records
-    .filter(
-      (r) =>
-        r.activity.version === VERSION &&
-        validStudyProgress(r) &&
-        (arm === 'all' || r.activity.group === arm),
-    )
+function isolated(records: StudyRecord[]) {
+  const rows = records.filter((r) => r.activity.version === VERSION && validStudyProgress(r))
+  return new Set(rows.map(cohortOf)).size > 1 ? [] : rows
+}
+export function selected(
+  records: StudyRecord[],
+  arm: string,
+  chapter: string,
+  collapse: boolean,
+  common = false,
+) {
+  return isolated(records)
+    .filter((r) => arm === 'all' || r.activity.group === arm)
     .flatMap((r) => {
-      const obs = observe(r)
+      const obs = observe(r, common)
       return sequences(
         obs.filter((_, i) => chapter === 'all' || r.events[i].chapter === Number(chapter)),
         collapse,
@@ -56,8 +67,14 @@ export function selected(records: StudyRecord[], arm: string, chapter: string, c
     })
 }
 
-export function rateSummary(records: StudyRecord[], arm: string, chapter: string, collapse: boolean) {
-  const units = selected(records, arm, chapter, collapse)
+export function rateSummary(
+  records: StudyRecord[],
+  arm: string,
+  chapter: string,
+  collapse: boolean,
+  common = false,
+) {
+  const units = selected(records, arm, chapter, collapse, common)
   const counts = sourceRates(units)
     .map((r) => r.rate)
     .filter((r): r is number => r !== null)
@@ -68,10 +85,6 @@ export function rateSummary(records: StudyRecord[], arm: string, chapter: string
   }
 }
 
-export function quiz(answers: Answer[]) {
-  const marked = answers.filter((a) => Number.isFinite(a.score))
-  return marked.length ? marked.reduce((n, a) => n + a.score!, 0) : null
-}
 export function elapsedSeconds(record: StudyRecord): number | null {
   const elapsed = Date.parse(record.updated) - Date.parse(record.started)
   return record.completed && Number.isFinite(elapsed) && elapsed >= 0 ? elapsed / 1000 : null
@@ -105,7 +118,7 @@ export function csv(rows: unknown[][]) {
   )
 }
 export function exportRows(data: Data) {
-  const ids = ['activity', 'participant', 'group', 'role', 'version', 'studyDays']
+  const ids = ['activity', 'participant', 'group', 'role', 'version', 'studyDays', 'design', 'condition']
   const key = (r: StudyRecord) => [
     r.activity.code,
     r.id,
@@ -113,8 +126,61 @@ export function exportRows(data: Data) {
     r.activity.roleId,
     r.activity.version,
     studyDaysOf(r.activity),
+    designOf(r.activity),
+    designs[designOf(r.activity)][r.activity.group],
   ]
-  const records = data.records.filter((r) => r.activity.version === VERSION && validStudyProgress(r))
+  const records = isolated(data.records)
+  const rows = records.map(learning)
+  const totals = rows.map((r) => learningSummary([r]))
+  const groups = learningGroups(rows)
+  const learningHeader = [
+    'schoolAccess',
+    'schoolUsers',
+    'visits',
+    'voluntaryVisits',
+    'requiredVisits',
+    'completions',
+    'completionRate',
+    'timedVisits',
+    'visibleSeconds',
+    'interactions',
+    'attempts',
+    'correct',
+    'accuracy',
+    'editsBefore',
+    'editsDuring',
+    'editsAfter',
+    'editsWithoutLesson',
+    'sourceOpens',
+    'pairedTests',
+    'pairedPre',
+    'pairedPost',
+    'testChange',
+  ]
+  const metrics = (s: ReturnType<typeof learningSummary>) => [
+    s.access,
+    s.access ? s.users : null,
+    s.access ? s.visits : null,
+    s.access ? s.optional : null,
+    s.access ? s.required : null,
+    s.access ? s.completed : null,
+    s.completionRate,
+    s.access ? s.timed : null,
+    s.seconds,
+    s.access ? s.interactions : null,
+    s.access ? s.attempts : null,
+    s.access ? s.correct : null,
+    s.accuracy,
+    s.visits ? s.before : null,
+    s.visits ? s.during : null,
+    s.visits ? s.after : null,
+    s.other,
+    s.readings,
+    s.paired,
+    s.pre,
+    s.post,
+    s.change,
+  ]
   const byId = new Map(records.map((r) => [r.id, r]))
   return {
     participants: csv([
@@ -132,8 +198,9 @@ export function exportRows(data: Data) {
         'NS',
         'NS_rate',
         'quality',
+        ...learningHeader,
       ],
-      ...records.map((r) => {
+      ...records.map((r, i) => {
         const c = sourceRates(sequences(observe(r)))[0]
         return [
           ...key(r),
@@ -149,11 +216,12 @@ export function exportRows(data: Data) {
           c?.ns ?? 0,
           c?.rate,
           issues(r),
+          ...metrics(totals[i]),
         ]
       }),
     ]),
     events: csv([
-      [...ids, 'index', 'at', 'day', 'date', 'chapter', 'phase', 'code', 'action', 'detail'],
+      [...ids, 'index', 'at', 'day', 'date', 'chapter', 'phase', 'code', 'action', 'detail', 'forced'],
       ...records.flatMap((r) =>
         r.events.map((e) => [
           ...key(r),
@@ -166,6 +234,131 @@ export function exportRows(data: Data) {
           e.code,
           e.action,
           e.detail,
+          forced(e),
+        ]),
+      ),
+    ]),
+    groups: csv([
+      [
+        'activity',
+        'group',
+        'role',
+        'version',
+        'studyDays',
+        'design',
+        'condition',
+        'participants',
+        ...learningHeader,
+      ],
+      ...groups.map((s) => {
+        const r = rows.find((r) => r.record.activity.group === s.group)!.record
+        return [r.activity.code, ...key(r).slice(2), s.count, ...metrics(s)]
+      }),
+    ]),
+    lessons: csv([
+      [
+        ...ids,
+        'topicId',
+        'title',
+        'visits',
+        'requiredVisits',
+        'completed',
+        'completionRate',
+        'timedVisits',
+        'visibleSeconds',
+        'interactions',
+        'attempts',
+        'correct',
+        'accuracy',
+      ],
+      ...rows.flatMap((r, i) =>
+        totals[i].topics.map((t) => [
+          ...key(r.record),
+          t.id,
+          t.title,
+          t.visits,
+          t.forced,
+          t.completed,
+          proportion(t.completed, t.visits),
+          t.timed,
+          t.timed ? t.seconds : null,
+          t.interactions,
+          t.attempts,
+          t.correct,
+          proportion(t.correct, t.attempts),
+        ]),
+      ),
+    ]),
+    visits: csv([
+      [
+        ...ids,
+        'day',
+        'date',
+        'index',
+        'topicId',
+        'title',
+        'required',
+        'completed',
+        'visibleSeconds',
+        'interactions',
+        'attempts',
+        'correct',
+      ],
+      ...rows.flatMap((r) =>
+        r.visits.map((v) => [
+          ...key(r.record),
+          v.day,
+          v.date,
+          v.index,
+          v.id,
+          v.title,
+          v.required,
+          v.completed,
+          v.seconds,
+          v.interactions,
+          v.attempts,
+          v.correct,
+        ]),
+      ),
+    ]),
+    sources: csv([
+      [...ids, 'channel', 'label', 'count', 'totalOpens', 'share'],
+      ...rows.flatMap((r, i) =>
+        totals[i].sources.map((s) => [
+          ...key(r.record),
+          s.channel,
+          s.name,
+          s.count,
+          totals[i].readings,
+          s.share,
+        ]),
+      ),
+    ]),
+    revisions: csv([
+      [
+        ...ids,
+        'day',
+        'date',
+        'index',
+        'learningStage',
+        'topic',
+        'code',
+        'previousPlan',
+        'action',
+        'detail',
+      ],
+      ...rows.flatMap((r) =>
+        r.orders.map((o) => [
+          ...key(r.record),
+          o.day,
+          o.date,
+          o.index,
+          o.stage,
+          o.topic,
+          o.code,
+          o.previous,
+          o.action,
+          o.detail,
         ]),
       ),
     ]),
@@ -204,23 +397,11 @@ export function exportRows(data: Data) {
       ]),
     ]),
     reviews: csv([
-      [
-        'participant',
-        'studyDays',
-        'rater',
-        'source',
-        'integration',
-        'risk',
-        'revision',
-        'total',
-        'note',
-        'at',
-      ],
+      [...ids, 'rater', 'source', 'integration', 'risk', 'revision', 'total', 'note', 'at'],
       ...data.reviews
         .filter((r) => byId.has(r.id))
         .map((r) => [
-          r.id,
-          studyDaysOf(byId.get(r.id)!.activity),
+          ...key(byId.get(r.id)!),
           r.rater,
           ...r.scores,
           r.scores.reduce((a, b) => a + b, 0),
@@ -230,7 +411,16 @@ export function exportRows(data: Data) {
     ]),
   }
 }
-export function transitions(cells: Cell[][], studyDays: StudyDays = 36) {
+export function transitions(
+  cells: Cell[][],
+  studyDays: StudyDays = 36,
+  design: StudyDesign = 'guidance',
+  common = false,
+  activity = '',
+  group = 'all',
+  chapter = 'all',
+  merge = false,
+) {
   return csv([
     [
       'from',
@@ -241,6 +431,12 @@ export function transitions(cells: Cell[][], studyDays: StudyDays = 36) {
       'adjusted_residual',
       'bonferroni_p',
       'low_expected',
+      'activity',
+      'group',
+      'chapter',
+      'merged',
+      'design',
+      'scope',
       'studyDays',
     ],
     ...cells
@@ -254,6 +450,12 @@ export function transitions(cells: Cell[][], studyDays: StudyDays = 36) {
         c.z,
         c.adjustedP,
         c.expected !== null && c.expected < 5,
+        activity,
+        group,
+        chapter,
+        merge,
+        design,
+        common ? 'common' : 'all',
         studyDays,
       ]),
   ])

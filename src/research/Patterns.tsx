@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
-import type { StudyDays, StudyRecord } from '../contracts'
-import { alphabet, labels, lagOne, sds, type Cell } from './lsa'
+import { designOf, studyDaysOf, type StudyDesign, type StudyDays, type StudyRecord } from '../contracts'
+import { alphabet, sharedAlphabet, labels, lagOne, sds, type Cell } from './lsa'
+import { designs } from './design'
 import { download, rateSummary, selected, transitions } from './report'
 
 const metrics = {
@@ -25,13 +26,13 @@ const description = (c: Cell) =>
   fmt(c.expected) +
   '　Z ' +
   fmt(c.z)
-const point = (code: string) => {
-  const a = (Object.keys(labels).indexOf(code) * Math.PI * 2) / 9 - Math.PI / 2
+const point = (code: string, codes: readonly string[]) => {
+  const a = (codes.indexOf(code) * Math.PI * 2) / codes.length - Math.PI / 2
   return { x: 230 + Math.cos(a) * 157, y: 223 + Math.sin(a) * 157 }
 }
-function arrow(c: Cell) {
-  const a = point(c.from),
-    b = point(c.to)
+function arrow(c: Cell, codes: readonly string[]) {
+  const a = point(c.from, codes),
+    b = point(c.to, codes)
   if (c.from === c.to) {
     return (
       <path
@@ -71,26 +72,39 @@ export function Patterns({
   records,
   code,
   studyDays,
+  design = 'guidance',
 }: {
   records: StudyRecord[]
   code: string
   studyDays: StudyDays
+  design?: StudyDesign
 }) {
   const [arm, setArm] = useState('all'),
     [chapter, setChapter] = useState('all'),
     [merge, setMerge] = useState(false)
   const [metric, setMetric] = useState<keyof typeof metrics>('count')
   const [filter, setFilter] = useState('top')
+  const [common, setCommon] = useState(false)
+  const codes = common || design === 'guidance' ? sharedAlphabet : alphabet
   const svg = useRef<SVGSVGElement>(null)
   const { units, matrix, comparison } = useMemo(() => {
-    const units = selected(records, arm, chapter, merge)
+    const within = records.filter(
+      (r) =>
+        r.activity.code === code &&
+        designOf(r.activity) === design &&
+        studyDaysOf(r.activity) === studyDays,
+    )
+    const units = selected(within, arm, chapter, merge, common)
     if (!units.some((u) => u.codes.length >= 2)) return { units, matrix: null, comparison: [] }
     return {
       units,
-      matrix: lagOne(units.map((u) => u.codes)),
-      comparison: ['A', 'B'].map((g) => rateSummary(records, g, chapter, merge)),
+      matrix: lagOne(
+        units.map((u) => u.codes),
+        codes,
+      ),
+      comparison: ['A', 'B'].map((g) => rateSummary(within, g, chapter, merge, common)),
     }
-  }, [records, arm, chapter, merge])
+  }, [records, arm, chapter, merge, common, codes, code, design, studyDays])
   const flat = matrix?.cells.flat() ?? []
   const edges = flat
     .filter(
@@ -102,8 +116,16 @@ export function Patterns({
             : (c.adjustedP ?? 1) < 0.05 && (c.z ?? 0) > 0 && (c.expected ?? 0) >= 5)),
     )
     .sort((a, b) => b.count - a.count)
-    .slice(0, filter === 'top' ? 9 : 81)
-  const file = [code, studyDays + 'd', arm, chapter, merge ? 'merged' : 'raw'].join('-')
+    .slice(0, filter === 'top' ? 9 : flat.length)
+  const file = [
+    code,
+    studyDays + 'd',
+    design,
+    arm,
+    chapter,
+    common ? 'common' : 'all',
+    merge ? 'merged' : 'raw',
+  ].join('-')
   const max = Math.max(1, ...flat.map((c) => Math.abs(c[metric] ?? 0)))
   return (
     <>
@@ -125,8 +147,18 @@ export function Patterns({
             矩陣與圖表分組
             <select value={arm} onChange={(e) => setArm(e.target.value)}>
               <option value="all">所有組別</option>
-              <option value="A">A　示範式</option>
-              <option value="B">B　提問式</option>
+              <option value="A">A　{designs[design].A}</option>
+              <option value="B">B　{designs[design].B}</option>
+            </select>
+          </label>
+          <label>
+            分析範圍
+            <select
+              value={common ? 'common' : 'all'}
+              onChange={(e) => setCommon(e.target.value === 'common')}
+            >
+              <option value="all">所有主動操作</option>
+              <option value="common">只比較共同操作</option>
             </select>
           </label>
           <label className="tp-r-check">
@@ -134,6 +166,11 @@ export function Patterns({
             合併連續同類
           </label>
         </div>
+        <p>
+          {common
+            ? '學堂操作與停留紀錄會切開序列，前後兩步不會被視為相鄰。'
+            : '強制進入、必答與必修完成會切開序列，保留自主操作。'}
+        </p>
         {!matrix && (
           <>
             <h3>尚無可分析的行為轉換</h3>
@@ -153,7 +190,7 @@ export function Patterns({
             {comparison.map((a, i) =>
               a.mean === null ? null : (
                 <div className="tp-r-compare" key={i}>
-                  <span>{i ? 'B 提問' : 'A 示範'}</span>
+                  <span>{i ? 'B ' + designs[design].B : 'A ' + designs[design].A}</span>
                   <div>
                     <i style={{ width: pct(a.mean) }} />
                   </div>
@@ -192,7 +229,7 @@ export function Patterns({
                 <thead>
                   <tr>
                     <th>↓ →</th>
-                    {alphabet.map((c) => (
+                    {codes.map((c) => (
                       <th key={c}>{c}</th>
                     ))}
                   </tr>
@@ -200,7 +237,7 @@ export function Patterns({
                 <tbody>
                   {matrix.cells.map((row, i) => (
                     <tr key={i}>
-                      <th>{alphabet[i]}</th>
+                      <th>{codes[i]}</th>
                       {row.map((c) => {
                         const n = c[metric],
                           low = c.expected !== null && c.expected < 5 && c.expected > 0
@@ -238,7 +275,7 @@ export function Patterns({
               — 無法估計　<sup>*</sup> 期望小於 5。p 值用常態近似，依本表可估格數做 Bonferroni 校正。
             </p>
             <div className="tp-r-key">
-              {alphabet.map((c) => (
+              {codes.map((c) => (
                 <span key={c}>
                   <b>{c}</b> {labels[c]}
                 </span>
@@ -246,11 +283,19 @@ export function Patterns({
             </div>
             <div className="tp-r-row">
               <button
-                onClick={() => download(file + '-transitions.csv', transitions(matrix.cells, studyDays))}
+                onClick={() =>
+                  download(
+                    file + '-transitions.csv',
+                    transitions(matrix.cells, studyDays, design, common, code, arm, chapter, merge),
+                  )
+                }
               >
                 <Download /> 矩陣 CSV
               </button>
-              <button disabled={!units.length} onClick={() => download(file + '.sds', sds(units))}>
+              <button
+                disabled={!units.length}
+                onClick={() => download(file + '.sds', sds(units, codes))}
+              >
                 <Download /> GSEQ SDS
               </button>
             </div>
@@ -277,7 +322,8 @@ export function Patterns({
                   aria-label="行為轉換圖"
                 >
                   <desc>
-                    {studyDays} 日活動的行為轉換圖，共 {matrix.total} 次轉換。
+                    {studyDays} 日活動，{designs[design].title}，{common ? '共同操作' : '主動操作'}，共{' '}
+                    {matrix.total} 次轉換。
                   </desc>
                   <rect width="460" height="450" fill="#101c31" />
                   <defs>
@@ -302,22 +348,22 @@ export function Patterns({
                       strokeWidth={1 + (3 * c.count) / edges[0].count}
                     >
                       <title>{description(c)}</title>
-                      {arrow(c)}
+                      {arrow(c, codes)}
                     </g>
                   ))}
-                  {alphabet.map((c) => (
+                  {codes.map((c) => (
                     <g key={c}>
                       <circle
-                        cx={point(c).x}
-                        cy={point(c).y}
+                        cx={point(c, codes).x}
+                        cy={point(c, codes).y}
                         r="20"
                         fill="#172945"
                         stroke="#6ef1cd"
                         strokeWidth="2"
                       />
                       <text
-                        x={point(c).x}
-                        y={point(c).y + 7}
+                        x={point(c, codes).x}
+                        y={point(c, codes).y + 7}
                         fill="#6ef1cd"
                         fontSize="21"
                         textAnchor="middle"

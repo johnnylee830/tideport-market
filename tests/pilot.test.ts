@@ -105,7 +105,7 @@ describe('10 日試玩與 36 日戰役共用市場歷史', () => {
     },
   )
 
-  it('跨段委託只在最近開盤成交，兩個長度採相同交易與合約後的資金及持股一致', () => {
+  it('跨段委託只在當日依顯示報價成交，兩個長度採相同交易與合約後的資金及持股一致', () => {
     const gap = pilot.find((d, i) => i > 0 && d.nextDate !== d.settleDate)!
     expect(gap).toBeDefined()
     function replay(days: Day[]) {
@@ -137,8 +137,8 @@ describe('10 日試玩與 36 日戰役共用市場歷史', () => {
     const full = replay(story)
     const { ledger } = trial
     expect(ledger.trades).toHaveLength(2)
-    expect(ledger.trades[1]).toMatchObject({ date: gap.settleDate, price: gap.nextOpen.TSM, amount: 400 })
-    expect(ledger.positions.TSM.shares).toBeCloseTo(400 / gap.nextOpen.TSM, 7)
+    expect(ledger.trades[1]).toMatchObject({ date: gap.date, price: gap.close.TSM, amount: 400 })
+    expect(ledger.positions.TSM.shares).toBeCloseTo(400 / gap.close.TSM, 7)
     expect(ledger.positions).toEqual(full.ledger.positions)
     expect(ledger.entries).toEqual(full.ledger.entries)
     expect(ledger.funds).toEqual([])

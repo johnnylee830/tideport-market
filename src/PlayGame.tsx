@@ -1,6 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   House,
+  Radio,
+  CalendarDays,
+  Smartphone,
   Newspaper,
   Landmark,
   ChartCandlestick,
@@ -24,6 +27,8 @@ import {
 } from 'lucide-react'
 import {
   type Game,
+  finishedCourses,
+  mandatoryLesson,
   move,
   skipTarget,
   append,
@@ -34,11 +39,16 @@ import {
   dateShort,
   rel,
 } from './game'
-import { type Day, type Log, type Sym, symbols } from './contracts'
+import { hasSchool } from './research/design'
+import { courses } from './courses'
+import { Shelf, Lesson } from './School'
+import { Intel } from './Intel'
+import { lessonForDay, forewarning } from './history/intel'
+import { designOf, type LessonId, type Day, type Log, type Sym, symbols } from './contracts'
 import { company, ticker, Color, moveToday, Trading, Portfolio } from './Trading'
 import { chapters } from './market'
-import { Confidence, LessonBook, support } from './education'
-import { overview, forecast, FinancePanel, type Ledger } from './finance'
+import { Confidence, LessonBook, support, statementText } from './education'
+import { orderText, priceText, overview, forecast, FinancePanel, type Ledger } from './finance'
 import { Avatar, Overlay } from './App'
 import { chime } from './audio'
 
@@ -69,7 +79,8 @@ const tabs = [
   ['銀行', Landmark],
   ['資產', Wallet],
   ['剪報', Newspaper],
-  ['講堂', BookOpen],
+  ['小學堂', BookOpen],
+  ['情報', Radio],
 ] as const
 export function PlayGame({ game: g, days, update, patch, home, volume, sync }: Props) {
   const d = days[g.i],
@@ -84,6 +95,8 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     [tab, active] = useState(0),
     [dialog, set] = useState<Dialog>(null),
     [issue, read] = useState(g.i)
+  const [lesson, showLesson] = useState<LessonId | null>(null)
+  const [channel, setChannel] = useState<'news' | 'calendar' | 'phone'>('news')
   const [until, to] = useState(''),
     [pauseOnEvents, setPauseOnEvents] = useState(false),
     [filter, only] = useState(false),
@@ -119,12 +132,47 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     selected = days[issue] ?? d,
     news = selected.news
   const hint = support[d.chapter]?.[g.record.activity.group === 'A' ? 0 : 1]
+  const school = !study || hasSchool(g.record.activity)
+  const today = lessonForDay(d),
+    required = mandatoryLesson(g, d)
+  const lead = forewarning(d, study)
+  const skipping =
+    arrival && arrival !== d.nextDate ? forewarning({ ...d, nextDate: arrival }, study) : lead
+  const closeDate = d.history.at(-1)?.date
+  const closed = closeDate && d.date !== closeDate
+  const shortWarning = (o.margin > 0 || l.orders.some((a) => a.side === 'short')) && (
+    <p className="gold">放空可能虧損超過擔保金。收盤達放空均價 150% 或到達期末，系統會回補。</p>
+  )
+  function learn(id: LessonId) {
+    if (!school || lesson) return
+    const mustStudy = required && id === today
+    log(
+      'L',
+      (mustStudy ? 'forced:' : '') + '開啟小學堂',
+      JSON.stringify({ id, title: courses[id].title, required: mustStudy }),
+    )
+    showLesson(id)
+  }
+  function link(id: LessonId = today) {
+    if (!school) return null
+    return (
+      <button className="lesson-call" onClick={() => learn(id)}>
+        <BookOpen />
+        {required && id === today ? '今日必修' : '小學堂'}　{courses[id].title}
+        <ChevronRight />
+      </button>
+    )
+  }
+  function intel(page: typeof channel) {
+    setChannel(page)
+    nav(6)
+  }
   function nav(i: number) {
     set(null)
     active(i)
     window.scrollTo(0, 0)
     if (i === 4) log('O', '開啟剪報')
-    if (i === 5) log('O', '開啟講堂')
+    if (i === 5) log('system', '開啟課程目錄')
   }
   function stock(s: Sym) {
     if (s !== sym || tab !== 1) log('M', '查看行情', ticker(s, study))
@@ -135,10 +183,17 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     read(i)
     set(kind)
     if (kind === 'source') {
-      log('S', '查閱來源', days[i].date)
+      log('S', '查閱來源', JSON.stringify({ channel: 'source', date: days[i].date }))
       patch({ checked: [...new Set([...g.checked, i])] })
     } else {
-      log('N', kind === 'message' ? '閱讀對話' : '閱讀新聞', days[i].date)
+      log(
+        'N',
+        kind === 'message' ? '閱讀對話' : '閱讀新聞',
+        JSON.stringify({
+          channel: kind === 'message' ? 'friend' : tab === 4 ? 'archive' : 'headline',
+          date: days[i].date,
+        }),
+      )
       patch({ seen: [...new Set([...g.seen, i])] })
     }
   }
@@ -148,6 +203,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     quiet = false,
     pause = pauseOnEvents,
   ) {
+    if (lesson) return
     const future = move(g, days, target, how, pause)
     if (future === g) return
     const last = future.receipts.at(-1)!
@@ -167,7 +223,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     window.scrollTo(0, 0)
   }
   useEffect(() => {
-    if (!free || !g.speed || dialog) return
+    if (!free || !g.speed || dialog || lesson) return
     if (g.seconds >= g.speed) {
       if (auto && !l.orders.length && !g.note && tab === 0) advance('timer', g.i + 1, true)
       else set('timer')
@@ -178,7 +234,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
       else patch({ speed: 0, seconds: 0 })
     }, 1000)
     return () => window.clearTimeout(t)
-  }, [free, g.seconds, g.speed, dialog, auto, g.i])
+  }, [free, g.seconds, g.speed, dialog, lesson, auto, g.i])
   const updateLedger = (ledger: Ledger) => patch({ ledger })
   const pickSpeed = (speed: number) => {
     if (!speed) continuous(false)
@@ -206,7 +262,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
   }
   return (
     <div className="game">
-      <header className="hud">
+      <header className="hud" inert={!!dialog || !!lesson}>
         <div className="hud-in">
           <button className="brand" onClick={() => set('pause')} title="遊戲選單">
             <Menu /> <span>潮港交易室</span>
@@ -245,7 +301,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
         </div>
       </header>
       {free && (
-        <div className="timebar">
+        <div className="timebar" inert={!!dialog || !!lesson}>
           <span>
             <Clock3 size={15} /> {g.speed ? '本日剩 ' + (g.speed - g.seconds) + ' 秒' : '回合制'}
           </span>
@@ -259,17 +315,24 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
           </button>
         </div>
       )}
-      <div className="shell play">
+      <div className="shell play" inert={!!dialog || !!lesson}>
         <div className="navrow">
           <nav>
-            {tabs.map(([t, Icon], i) =>
-              study && i === 5 ? null : (
-                <button className={tab === i ? 'here' : ''} onClick={() => nav(i)} key={t}>
+            {[0, 6, 1, 2, 3, 4, 5].map((i) => {
+              if (!school && i === 5) return null
+              const [t, Icon] = tabs[i]
+              return (
+                <button
+                  className={tab === i ? 'here' : ''}
+                  aria-current={tab === i ? 'page' : undefined}
+                  onClick={() => (i === 6 ? intel('news') : nav(i))}
+                  key={t}
+                >
                   <Icon />
                   {t}
                 </button>
-              ),
-            )}
+              )
+            })}
           </nav>
           <span className="muted">
             {study
@@ -302,11 +365,25 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                   </button>
                 </section>
                 {tickers}
+                <section className="desk-intel">
+                  <button className="signal" onClick={() => intel('calendar')}>
+                    <small>下回合前留意　 ↗</small>
+                    {lead}
+                  </button>
+                  <button onClick={() => intel('calendar')}>
+                    <CalendarDays />
+                    事件日曆
+                  </button>
+                  <button onClick={() => intel('phone')}>
+                    <Smartphone />
+                    手機快報
+                  </button>
+                </section>
                 <section className="paper pad brief">
                   <div className="row">
                     <small>今日焦點　 /　{company(focus, study)}</small>
                     <span>
-                      {money(d.close[focus])}　<Color n={moveToday(d, focus)} />
+                      {priceText(d.close[focus])}　<Color n={moveToday(d, focus)} />
                     </span>
                   </div>
                   <h2>{d.news.title}</h2>
@@ -322,6 +399,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                       查看走勢 <ArrowRight />
                     </button>
                   </div>
+                  {link()}
                 </section>
               </div>
               <aside className="sidebar">
@@ -380,7 +458,9 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                     </small>
                     {g.note && <BookmarkCheck size={17} />}
                   </div>
-                  {hint && !free && <p className="coach">{hint}</p>}
+                  {hint && !free && (!study || designOf(g.record.activity) === 'guidance') && (
+                    <p className="coach">{hint}</p>
+                  )}
                   <textarea
                     aria-label="今日手記"
                     rows={2}
@@ -411,6 +491,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
             day={d}
             log={log}
             sym={sym}
+            learnShort={school ? () => learn('short') : undefined}
             select={stock}
             update={updateLedger}
             patch={patch}
@@ -451,7 +532,28 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
               ))}
           </section>
         )}
-        {tab === 5 && !study && <LessonBook day={d} game={g} />}
+        {tab === 5 && school && (
+          <>
+            <Shelf today={today} complete={finishedCourses(g)} learn={learn} required={required} />
+            {!study && (
+              <details className="paper pad">
+                <summary>延伸閱讀　/　港邊講堂</summary>
+                <LessonBook day={d} game={g} />
+              </details>
+            )}
+          </>
+        )}
+        {tab === 6 && (
+          <Intel
+            key={d.date + channel}
+            initial={channel}
+            day={d}
+            study={study}
+            log={log}
+            learn={school ? learn : undefined}
+          />
+        )}
+
         <div className="playfoot">
           <span>
             {g.custom ? '已匯入自備價格' : g.seed ? '假設情境' : '教學模擬行情'}　·　USD　 /　{counter}
@@ -461,7 +563,15 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
           </button>
         </div>
       </div>
-      {dialog && (
+      {lesson && school && (
+        <Lesson
+          id={lesson}
+          required={required && lesson === today}
+          log={log}
+          close={() => showLesson(null)}
+        />
+      )}
+      {dialog && !lesson && (
         <Overlay key={dialog + '-' + g.i} close={done}>
           {dialog === 'pause' && (
             <>
@@ -496,7 +606,12 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
               <h2>今天想做什麼？</h2>
               <p>
                 在書桌讀消息，按「市場」選個股或
-                ETF。買進填美元金額，賣出填股數。儲存委託後，按「睡覺」才會在下一個交易日開盤模擬成交。
+                ETF。買進、放空填美元金額，賣出、回補填股數。儲存委託後可再修改，睡前確認或快轉時以畫面當日報價成交。休市決策日沿用最近的收盤價。
+              </p>
+              <p>
+                放空是先賣後買。遊戲鎖住賣出款與等額擔保，空單成本合計上限為初始現金
+                25%。若收盤價達放空均價的
+                150%，就以該次收盤價強制回補。價格可能越過門檻，虧損可能超過擔保。期末自動回補。
               </p>
               <p>銀行可做定存、買公債、借款及安排預算。生活支出會自動扣，未付金額會列為欠款。</p>
               <p>
@@ -516,6 +631,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
               <h2>{news.title}</h2>
               <p>{news.body}</p>
               <aside>{news.source}</aside>
+              {link(lessonForDay(selected))}
               <div className="links">
                 <button
                   onClick={() => {
@@ -557,6 +673,9 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 <h2>{['小夏', '阿凱', '彤姐', '哲叔'][(g.roleIndex + 1) % 4]}</h2>
               </div>
               <aside>{news.chat}</aside>
+              <button className="wide" onClick={() => intel('phone')}>
+                查看手機快報
+              </button>
               <button className="wide" onClick={() => article(issue, 'source')}>
                 對照原始消息
               </button>
@@ -580,8 +699,8 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 )}
                 {receipt.triggered && (
                   <aside>
-                    {receipt.triggered} 單日　{money(days[g.i - 1].close[receipt.triggered])} →{' '}
-                    {money(d.close[receipt.triggered])}
+                    {receipt.triggered} 單日　{priceText(days[g.i - 1].close[receipt.triggered])} →{' '}
+                    {priceText(d.close[receipt.triggered])}
                     {'　'}
                     <Color n={rel(d.close[receipt.triggered], days[g.i - 1].close[receipt.triggered])} />
                   </aside>
@@ -603,7 +722,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                       ...(receipt.triggered ? [receipt.triggered] : []),
                       days[receipt.index].news.focus,
                       ...l.trades
-                        .filter((t) => t.date === days[receipt.index].settleDate)
+                        .filter((t) => t.date === days[receipt.index].date)
                         .map((t) => t.order.sym),
                       'SPY' as Sym,
                     ]),
@@ -611,7 +730,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                     <div key={s} className="row">
                       <span>{company(s, study)}</span>
                       <span>
-                        {money(days[receipt.index].close[s])} → {money(d.close[s])}
+                        {priceText(days[receipt.index].close[s])} → {priceText(d.close[s])}
                       </span>
                       <Color n={rel(d.close[s], days[receipt.index].close[s])} />
                     </div>
@@ -624,13 +743,13 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                   {receipt.lines.length
                     ? receipt.lines.map((s, i) => (
                         <span key={i} className="statement">
-                          {s}
+                          {statementText(s, study)}
                         </span>
                       ))
                     : '期間沒有成交或到期收支，原有持股照常計價。'}
                 </p>
                 <p className="muted">
-                  區間漲跌按兩次收盤價比較。新買入部位從實際開盤成交時計算，淨值另含生活收支。
+                  區間漲跌按兩次收盤價比較。新部位從委託當日報價起算，淨值另含生活收支。
                 </p>
                 <aside>今日快訊　·　{d.news.title}</aside>
               </div>
@@ -708,6 +827,8 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                     </>
                   )}
                 </aside>
+                {arrival && <sub>出發前留意　{skipping}</sub>}
+                {shortWarning}
                 <label className="calendar-check">
                   <input
                     type="checkbox"
@@ -733,11 +854,11 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 )}
                 {l.orders.length > 0 && (
                   <aside>
-                    已存委託將於 {d.settleDate} 開盤處理一次。
+                    快轉前按 {d.date} 當日報價成交一次。{closed && '休市，採用 ' + closeDate + ' 收盤價。'}
                     {l.orders.map((a) => (
                       <div key={a.sym} className="row">
                         <b>{a.sym}</b>
-                        {a.side === 'buy' ? '買進 ' + money(a.value) : '賣出 ' + a.value + ' 股'}
+                        {orderText(a, d.close)}
                       </div>
                     ))}
                   </aside>
@@ -782,15 +903,17 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
               <h2>今天就到這裡？</h2>
               <p>
                 {l.orders.length
-                  ? '已存委託將於 ' + d.settleDate + ' 開盤價成交。'
+                  ? '先按 ' + d.date + ' 當日報價成交，再推進日期。'
                   : '今天沒有待成交的委託。'}
               </p>
               {l.orders.map((a) => (
                 <div className="row" key={a.sym}>
                   {company(a.sym, study)}
-                  <b>{a.side === 'buy' ? '買進 ' + money(a.value) : '賣出 ' + a.value + ' 股'}</b>
+                  <b>{orderText(a, d.close)}</b>
                 </div>
               ))}
+              {closed && <p className="gold">今天休市。遊戲採用 {closeDate} 收盤價模擬成交。</p>}
+              {shortWarning}
               {!l.orders.length && (
                 <button
                   className={'wide ' + (wait ? 'picked' : '')}
@@ -813,6 +936,16 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                   <p className="negative">預估現金低於預備金、下筆帳單、欠款及貸款合計。</p>
                 )}
               </aside>
+              <button className="wide" onClick={() => intel('calendar')}>
+                <CalendarDays />
+                事件日曆　{lead}
+              </button>
+              {required && (
+                <>
+                  <p className="gold">今天首次遇到這個必修主題。請先完成課程，讀過解說後即可確認決策。</p>
+                  {link()}
+                </>
+              )}
               <label>
                 {must ? '第 ' + (g.i + 1) + ' 日，請用一句話說明決策理由。' : '留下判斷依據（選填）'}
                 <textarea
@@ -827,7 +960,7 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 <Confidence value={g.confidence} change={(confidence) => patch({ confidence })} />
               )}
               <button
-                disabled={must && !g.note.trim()}
+                disabled={required || (must && !g.note.trim())}
                 className="primary wide"
                 onClick={() => advance(wait && !l.orders.length ? 'wait' : 'sleep')}
               >

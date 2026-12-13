@@ -1,5 +1,7 @@
 // Standalone classroom package. Keep in sync with client.ts without depending on the source tree.
-const VERSION = 'tideport-v2'
+const VERSION = 'tideport-v3'
+const supportedDesigns = ['school', 'required', 'guidance']
+const designOf = (a) => (a.design === undefined ? 'guidance' : a.design)
 const supportedStudyDays = [10, 36]
 const studyDaysOf = (a) => (a.studyDays === undefined ? 36 : a.studyDays)
 const supportsShort = (body) =>
@@ -32,12 +34,14 @@ function validateRecord(data, participant, activity) {
     a.code !== participant.code ||
     a.group !== participant.arm ||
     a.roleId !== activity.roleId ||
+    !supportedDesigns.includes(designOf(activity)) ||
+    designOf(a) !== designOf(activity) ||
     !supportedStudyDays.includes(days) ||
     studyDaysOf(a) !== days ||
     activity.version !== VERSION ||
     a.version !== activity.version
   )
-    fail('活動、天數或版本不符', 409)
+    fail('活動、天數、研究設計或版本不符', 409)
   if (
     typeof data.completed !== 'boolean' ||
     !shortText(data.reflection, 16000) ||
@@ -47,7 +51,7 @@ function validateRecord(data, participant, activity) {
     ![data.pre, data.post, data.transfer, data.decisions].every(list)
   )
     fail('紀錄格式不符')
-  if (data.decisions.length > days || (days === 10 && data.completed && data.decisions.length !== 10))
+  if (data.decisions.length > days || (data.completed && data.decisions.length !== days))
     fail('決策筆數與研究天數不符', 409)
   if (
     ![...data.pre, ...data.post, ...data.transfer].every(
@@ -92,10 +96,51 @@ function validateRecord(data, participant, activity) {
       !shortText(e.at, 45) ||
       !shortText(e.action, 1000) ||
       !shortText(e.detail, 16000) ||
-      !/^(?:system|[NSMRPVTWO])$/.test(e.code) ||
+      !/^(?:system|[NSMRPVTWOFLKQI])$/.test(e.code) ||
       typeof e.code !== 'string'
     )
       fail('事件序號或欄位不符')
+    if (
+      ['L', 'K', 'Q', 'I'].includes(e.code) ||
+      e.action === 'lesson-time' ||
+      e.action === '開啟課程目錄'
+    ) {
+      const design = designOf(activity)
+      if (
+        design === 'guidance' ||
+        (design === 'school' && participant.arm === 'B') ||
+        e.phase !== 'play'
+      )
+        fail('此組別或階段不開放小學堂', 409)
+      if (e.action === '開啟課程目錄') {
+        if (e.code !== 'system') fail('課程目錄事件不符')
+        continue
+      }
+      let detail
+      try {
+        detail = parse(e.detail)
+      } catch {
+        fail('課程紀錄格式不符')
+      }
+      if (
+        !detail ||
+        !shortText(detail.id, 150) ||
+        !detail.id ||
+        !shortText(detail.title, 500) ||
+        !detail.title ||
+        (['L', 'K'].includes(e.code) && typeof detail.required !== 'boolean') ||
+        (e.code === 'Q' && (typeof detail.correct !== 'boolean' || !Number.isInteger(detail.answer))) ||
+        (e.code === 'I' && !Number.isFinite(detail.value)) ||
+        (e.action === 'lesson-time' &&
+          (e.code !== 'system' || !Number.isFinite(detail.seconds) || detail.seconds < 0))
+      )
+        fail('課程紀錄欄位不符')
+      if (
+        (e.action.startsWith('forced:') || detail.required === true) &&
+        (design !== 'required' || participant.arm !== 'A')
+      )
+        fail('此組別不接受必修紀錄', 409)
+    }
   }
   const previous = parse(participant.payload)
   if (previous) {
@@ -181,7 +226,7 @@ export function createCollector({ database, password, origins, staticDir }) {
   function call(path, body, auth, ip) {
     const now = Date.now()
     const timestamp = new Date(now).toISOString()
-    if (path === '/v1/capabilities') return { supportedStudyDays }
+    if (path === '/v1/capabilities') return { supportedStudyDays, supportedDesigns, version: VERSION }
     if (path === '/v1/login' || path === '/v1/join') {
       for (const [k, a] of attempts) if (a.until <= now) attempts.delete(k)
       const key = path + ip
@@ -193,12 +238,13 @@ export function createCollector({ database, password, origins, staticDir }) {
       if (--attemptsFor.remaining < 0) fail('嘗試次數過多，請稍後再試', 429)
     }
     if (path === '/v1/login') {
+      if (body.version !== VERSION) fail('請更新研究工作站與資料服務後登入', 409)
       if (!shortText(body.password, 512) || !timingSafeEqual(secret, digest(body.password)))
         fail('研究者密碼錯誤', 401)
       const key = token()
       for (const [id, until] of sessions) if (until <= now) sessions.delete(id)
       sessions.set(key, now + 3600000)
-      return { token: key, supportedStudyDays }
+      return { token: key, supportedStudyDays, supportedDesigns, version: VERSION }
     }
     const config = (code) =>
       identifier(code)
@@ -208,6 +254,7 @@ export function createCollector({ database, password, origins, staticDir }) {
       const a = config(body.code)
       if (!a || a.closed) fail('活動不存在或已停止加入', 404)
       if (a.version !== VERSION || a.version !== body.version) fail('活動版本不同，請聯絡研究者', 409)
+      if (!supportedDesigns.includes(designOf(a))) fail('研究設計不符', 409)
       const studyDays = studyDaysOf(a)
       if (!supportedStudyDays.includes(studyDays)) fail('活動天數設定無效', 409)
       if (studyDays === 10 && !supportsShort(body)) fail('請更新遊戲頁面後再加入 10 日活動', 409)
@@ -227,6 +274,7 @@ export function createCollector({ database, password, origins, staticDir }) {
           roleId: a.roleId,
           version: a.version,
           group,
+          design: designOf(a),
           studyDays,
         },
         token: key,
@@ -243,6 +291,7 @@ export function createCollector({ database, password, origins, staticDir }) {
         received: data === p.payload ? p.received : timestamp,
         events: body.events.length,
         studyDays: studyDaysOf(body.activity),
+        design: designOf(body.activity),
       }
     }
     if (path !== '/v1/research') fail('查無操作', 404)
@@ -257,6 +306,7 @@ export function createCollector({ database, password, origins, staticDir }) {
         !a ||
         !identifier(a.roleId) ||
         !supportedStudyDays.includes(studyDaysOf(a)) ||
+        !supportedDesigns.includes(designOf(a)) ||
         a.version !== VERSION ||
         !shortText(a.name, 48) ||
         !a.name.trim() ||
@@ -273,13 +323,14 @@ export function createCollector({ database, password, origins, staticDir }) {
           name: a.name.trim(),
           roleId: a.roleId,
           group: a.group,
+          design: designOf(a),
           studyDays,
           version: a.version,
           created: timestamp,
           closed: false,
         }),
       )
-      return { code, studyDays }
+      return { code, studyDays, design: designOf(a) }
     }
     if (body.op === 'list')
       return {

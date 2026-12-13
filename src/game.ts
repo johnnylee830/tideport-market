@@ -12,7 +12,9 @@ import {
   type Answer,
   type Prices,
 } from './contracts'
-import { createLedger, netWorth, settle, type Ledger } from './finance'
+import { detailOf } from './research/design'
+import { lessonForDay } from './history/intel'
+import { createLedger, netWorth, settle, orderText, type Ledger } from './finance'
 
 const role = (
   id: string,
@@ -57,7 +59,9 @@ export const roles = [
   ]),
 ]
 export const money = (n: number, digits = 2) =>
-  '$' + n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  (n < 0 ? '−' : '') +
+  '$' +
+  Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 export const pct = (n: number) => (n >= 0 ? '+' : '') + n.toFixed(2) + '%'
 export const num = (n: number) => String(n).padStart(2, '0')
 export const dateShort = (s: string) => s.replaceAll('-', '.')
@@ -188,6 +192,24 @@ export function skipTarget(days: Day[], i: number, until: string): number {
   const index = days.findIndex((day) => day.date >= until)
   return index < 0 ? days.length : index
 }
+export function finishedCourses(game: Game) {
+  return new Set(
+    game.record.events
+      .filter((e) => e.code === 'K')
+      .map((e) => detailOf(e).id)
+      .filter((id): id is string => !!id),
+  )
+}
+export function mandatoryLesson(game: Game, d: Day) {
+  const { design, group } = game.record.activity
+  return (
+    game.mode === 'study' &&
+    design === 'required' &&
+    group === 'A' &&
+    !finishedCourses(game).has(lessonForDay(d))
+  )
+}
+
 export function move(
   g: Game,
   days: Day[],
@@ -199,14 +221,14 @@ export function move(
   if (how === 'skip' && (target <= g.i || target > days.length)) return g
   const d = days[g.i],
     prices = d.close
+  if (mandatoryLesson(g, d)) return g
   const orders = g.ledger.orders
   const action = orders.length
     ? orders
         .map((o) =>
-          [
-            g.mode === 'study' ? '公司' + (symbols.indexOf(o.sym) + 1) : o.sym,
-            o.side === 'buy' ? '買入 ' + money(o.value) : '賣出 ' + o.value + ' 股',
-          ].join(' '),
+          [g.mode === 'study' ? '公司' + (symbols.indexOf(o.sym) + 1) : o.sym, orderText(o, prices)].join(
+            ' ',
+          ),
         )
         .join('、')
     : how === 'wait'
@@ -245,7 +267,26 @@ export function move(
   const pastSources =
     how === 'skip' && pauseOnEvents ? new Set(days.slice(0, g.i + 1).map((day) => day.news.url)) : null
   for (let k = g.i; k < stop; k++) {
-    const r = settle(ledger, days[k])
+    const r = settle(ledger, days[k], k === days.length - 1)
+    if (g.mode === 'study') {
+      for (const trade of r.ledger.trades.slice(ledger.trades.length)) {
+        if (!trade.reason) continue
+        game = append(
+          game,
+          d,
+          'system',
+          'auto-cover',
+          JSON.stringify({
+            date: trade.date,
+            reason: trade.reason,
+            company: symbols.indexOf(trade.order.sym) + 1,
+            price: trade.price,
+            shares: trade.shares,
+            pnl: trade.pnl,
+          }),
+        )
+      }
+    }
     ledger = r.ledger
     lines.push(...r.lines)
     count++

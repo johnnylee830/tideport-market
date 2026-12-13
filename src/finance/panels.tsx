@@ -1,7 +1,5 @@
 import { useState } from 'react'
 import {
-  ArrowDownRight,
-  ArrowUpRight,
   Banknote,
   CalendarDays,
   Check,
@@ -20,18 +18,25 @@ import {
 } from 'lucide-react'
 import type { Day, Log, Role, Sym, Order } from '../contracts'
 import {
+  byAmount,
   cancel,
   cashSchedule,
   cents,
+  coverPrice,
   forecast,
   fundValue,
-  heldForOrders,
   money,
+  orderLimit,
   overview,
   payoff,
   plan,
+  priceText,
+  quoteOrder,
   rates,
   sharesText,
+  shortLimit,
+  sideName,
+  stress,
   term,
   terms,
   title,
@@ -44,7 +49,7 @@ import {
 import './finance.css'
 
 type Shared = { ledger: Ledger; day: Day; log: Log; onChange: (l: Ledger) => void }
-type OrderProps = Shared & { sym: Sym }
+type OrderProps = Shared & { sym: Sym; learnShort?: () => void }
 const pct = (n: number) => Number((n * 100).toFixed(2)) + '%'
 const readAmount = (s: string) => (/^\d+(?:\.\d*)?$/.test(s.trim()) ? Number(s) : NaN)
 const decimalInput = (n: number) => n.toFixed(8).replace(/\.?0+$/, '')
@@ -62,19 +67,37 @@ export function OrderTicket(props: OrderProps) {
   return <Ticket key={props.day.date + props.sym} {...props} />
 }
 
-function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
+function Ticket({ ledger: l, day, log, onChange, sym, learnShort }: OrderProps) {
   const old = l.orders.find((o) => o.sym === sym)
-  const [side, setSide] = useState<Order['side']>(old?.side ?? 'buy')
+  const pos = l.positions[sym]
+  const [side, setSide] = useState<Order['side']>(old?.side ?? (pos.shares < 0 ? 'cover' : 'buy'))
   const [value, setValue] = useState(old ? decimalInput(old.value) : '')
   const [feedback, setFeedback] = useState<Pick<Outcome, 'ok' | 'message'>>()
-  const buy = side === 'buy'
-  const pos = l.positions[sym]
+  const dollars = byAmount(side)
+  const short = side === 'short'
+  const cover = side === 'cover'
   const px = day.close[sym]
   const amount = readAmount(value)
-  const max = buy ? cents(l.cash - heldForOrders(l, sym)) : pos.shares
-  const next = plan(l, { sym, side, value: amount })
-  const preview = forecast(next.ok ? next.ledger : cancel(l, sym), day.close)
-  const estimate = buy ? sharesText(amount / px) + ' 股' : money(amount * px)
+  const max = orderLimit(l, sym, side)
+  const order = { sym, side, value: amount }
+  const next = plan(l, order, day.close)
+  const preview = forecast(next.ledger, day.close)
+  const quote = quoteOrder(order, day.close)
+  const projected = preview.positions[sym]
+  const fill = preview.fills.find((t) => t.order.sym === sym)
+  const estimate = dollars ? sharesText(quote.shares) + ' 股' : money(quote.amount)
+  const hint =
+    side === 'buy' && pos.shares < 0
+      ? '先回補所有空單，下回合才能買進。'
+      : side === 'sell' && pos.shares <= 0
+        ? '目前無多單可賣出。'
+        : short && pos.shares > 0
+          ? '先賣出所有持股，下回合才能放空。'
+          : short && l.shortDebt
+            ? '請先在資金日曆補繳回補欠款。'
+            : cover && pos.shares >= 0
+              ? '目前無空單可回補。'
+              : ''
   const hasChanged = old?.side !== side || amount !== old?.value
   const update = (s: string) => {
     setValue(s)
@@ -83,9 +106,9 @@ function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
   function save() {
     if (!next.ok || !hasChanged) return
     log(
-      l.orders.length ? 'V' : 'P',
+      old ? 'V' : 'P',
       old ? '修改委託' : '擬定委託',
-      JSON.stringify({ before: old, after: { sym, side, value: amount } }),
+      JSON.stringify({ before: old, after: order, ...quote }),
     )
     onChange(next.ledger)
     setFeedback(next)
@@ -105,44 +128,40 @@ function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
       }}
     >
       <div className="tf-switch">
-        <button
-          type="button"
-          aria-pressed={buy}
-          onClick={() => {
-            setSide('buy')
-            update(old?.side === 'buy' ? decimalInput(old.value) : '')
-          }}
-        >
-          <ArrowDownRight size={17} />
-          買進
-        </button>
-        <button
-          type="button"
-          aria-pressed={!buy}
-          onClick={() => {
-            setSide('sell')
-            update(old?.side === 'sell' ? decimalInput(old.value) : '')
-          }}
-        >
-          <ArrowUpRight size={17} />
-          賣出
-        </button>
+        {(['buy', 'sell', 'short', 'cover'] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={side === s}
+            onClick={() => {
+              setSide(s)
+              update(old?.side === s ? decimalInput(old.value) : '')
+            }}
+          >
+            {sideName[s]}
+          </button>
+        ))}
       </div>
+      <div className="tf-row">
+        <span>今日成交價</span>
+        <b className="tf-good">{priceText(px)} / 股</b>
+      </div>
+      {short && <p className="tf-muted">先借股賣出，再買回還股。股價下跌獲利，上漲虧損。</p>}
       <div className="tf-row tf-small">
-        <span>{buy ? '可用現金' : '可賣股數'}</span>
-        <b>{buy ? money(max) : sharesText(max) + ' 股'}</b>
+        <span>{short ? '可放空金額' : cover ? '可回補股數' : dollars ? '可用現金' : '可賣股數'}</span>
+        <b>{dollars ? money(max) : sharesText(max) + ' 股'}</b>
       </div>
       <label className="tf-input">
-        <span>{buy ? '金額' : '股數'}</span>
+        <span>{dollars ? '金額' : '股數'}</span>
         <input
           inputMode="decimal"
           maxLength={20}
-          aria-label={buy ? '買進金額' : '賣出股數'}
-          placeholder={buy ? '0.00' : '0'}
+          aria-label={sideName[side] + (dollars ? '金額' : '股數')}
+          placeholder={dollars ? '0.00' : '0'}
           value={value}
           onChange={(e) => update(e.target.value)}
         />
-        <span>{buy ? 'USD' : '股'}</span>
+        <span>{dollars ? 'USD' : '股'}</span>
       </label>
       <div className="tf-parts">
         {badges.map((s, i) => (
@@ -152,7 +171,7 @@ function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
             disabled={!max}
             onClick={() => {
               const v = (max * (i + 1)) / 4
-              update(buy ? String(cents(v)) : decimalInput(v))
+              update(dollars ? String(cents(v)) : decimalInput(v))
             }}
           >
             {s}
@@ -161,9 +180,27 @@ function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
       </div>
       <div className="tf-preview">
         <div className="tf-row">
-          <span>{buy ? '估計買進' : '估計收回'}</span>
+          <span>{dollars ? '預計' + sideName[side] : cover ? '預計回補成本' : '預計收回'}</span>
           <b>{next.ok ? estimate : '—'}</b>
         </div>
+        {short && (
+          <div className="tf-row">
+            <span>本筆現金擔保</span>
+            <b>{next.ok ? money(amount) : '—'}</b>
+          </div>
+        )}
+        {!dollars && next.ok && fill && (
+          <div className="tf-row">
+            <span>預估實現損益</span>
+            <b>{money(fill.pnl)}</b>
+          </div>
+        )}
+        {projected.shares < 0 && (
+          <div className="tf-row">
+            <span>強制回補價</span>
+            <b className="tf-warn">{priceText(coverPrice(projected.cost))}</b>
+          </div>
+        )}
         <div className="tf-row">
           <span>整批成交後現金</span>
           <b>{money(preview.cash)}</b>
@@ -175,12 +212,28 @@ function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
           </div>
         )}
       </div>
-      {value && !next.ok ? (
+      {(short || cover) && (
+        <div className="tf-risk">
+          {short && (
+            <p>總放空本金上限為起始資金的 25%（{money(shortLimit(l))}）。賣出款與等額現金擔保都會鎖住。</p>
+          )}
+          <p>
+            股價漲幅無上限。收盤達放空均價的 150%
+            或遊戲結束時全數回補。跳空可能讓損失超過擔保，不足額列為欠款。
+          </p>
+          {learnShort && (
+            <button type="button" onClick={learnShort}>
+              了解放空與回補 <ChevronRight size={16} />
+            </button>
+          )}
+        </div>
+      )}
+      {hint ? (
+        <Notice status={{ ok: false, message: hint }} />
+      ) : value && !next.ok ? (
         <Notice status={next} />
-      ) : buy && next.ok && preview.buffer < 0 ? (
+      ) : dollars && next.ok && preview.buffer < 0 ? (
         <Notice status={{ ok: false, message: '現金可能不足以支應下筆支出、負債與預備金。' }} />
-      ) : !buy && !max ? (
-        <p className="tf-muted">你還沒有持有這檔商品。</p>
       ) : null}
       <button type="submit" className="tf-primary" disabled={!next.ok || !hasChanged}>
         <Tickets size={17} />
@@ -189,12 +242,13 @@ function Ticket({ ledger: l, day, log, onChange, sym }: OrderProps) {
       {old && (
         <button className="tf-delete" type="button" onClick={remove}>
           <Trash2 size={14} />
-          取消{old.side === 'buy' ? '買入 ' + money(old.value) : '賣出 ' + sharesText(old.value) + ' 股'}
+          取消{sideName[old.side]} {byAmount(old.side) ? money(old.value) : sharesText(old.value) + ' 股'}
         </button>
       )}
       <Notice status={feedback} />
       <p className="tf-muted">
-        依收盤價試算。確認過夜後，於 {day.settleDate} 開盤成交。模擬交易免稅費，不計股息。
+        睡覺或快轉時確認，按 {day.date}{' '}
+        畫面價成交後再推進。每檔限一筆，可修改或取消。模擬交易免稅費、借券費，不計股息。
       </p>
     </form>
   )
@@ -411,7 +465,7 @@ function Bank({ ledger: l, day, onChange, log }: Shared) {
 
 function CalendarPreview({ ledger: l, day, log }: Shared) {
   const [visible, setVisible] = useState(false)
-  const rows = cashSchedule(l, day.close, day.settleDate)
+  const rows = cashSchedule(l, day.close)
   if (!rows.length) return null
   const max = Math.max(1, ...rows.map((row) => Math.abs(row.balance)))
   const first = rows.find((row) => row.shortfall > 0)
@@ -466,7 +520,7 @@ function CalendarPreview({ ledger: l, day, log }: Shared) {
             </div>
           ))}
           <p className="tf-muted">
-            以目前收盤價預估所有委託成交，假設合約到期、欠款今天補繳。橫條為每個日期的現金餘額，負數表示資金缺口，不會自動借款。
+            以今日成交、欠款今天補繳、合約持有到期試算。假設之後不再交易，空單擔保持續鎖定。負數代表缺口，不會自動借款。
           </p>
         </div>
       )}
@@ -523,6 +577,12 @@ function Budget({ ledger: l, day, onChange, log, role }: Shared & { role: Role }
             </div>
           ))}
         </div>
+        {o.shortDebt > 0 && (
+          <div className="tf-row tf-warn">
+            <span>回補欠款</span>
+            <b>{money(o.shortDebt)}</b>
+          </div>
+        )}
         {o.arrears > 0 && (
           <button
             type="button"
@@ -533,7 +593,7 @@ function Budget({ ledger: l, day, onChange, log, role }: Shared & { role: Role }
             補繳欠款 {money(Math.min(o.available, o.arrears))}
           </button>
         )}
-        <p className="tf-muted">到期自動從現金扣款。差額列為待補，股票和合約不會自動賣出。</p>
+        <p className="tf-muted">到期自動從現金扣款，差額列為待補。補繳時優先清償回補欠款。</p>
         <div className="tf-row tf-divider">
           <b>
             <ShieldCheck size={16} />
@@ -564,6 +624,12 @@ function Budget({ ledger: l, day, onChange, log, role }: Shared & { role: Role }
           </button>
         </div>
         <div className="tf-preview">
+          {p.margin > 0 && (
+            <div className="tf-row">
+              <span>空單擔保與賣出款已鎖</span>
+              <b>{money(p.margin + p.proceeds)}</b>
+            </div>
+          )}
           <div className="tf-row">
             <span>委託後估計現金</span>
             <b>{money(p.cash)}</b>
@@ -586,12 +652,12 @@ function Budget({ ledger: l, day, onChange, log, role }: Shared & { role: Role }
 }
 
 function StressTest({ ledger: l, day, log }: Shared) {
-  const [drop, setDrop] = useState(20)
+  const [change, setChange] = useState(-20)
   const [tested, setTested] = useState('')
   const p = forecast(l, day.close)
-  const o = overview(l, day.close)
-  const key = [l.date, p.stocks, p.cash, o.worth, drop].join('/')
-  const loss = cents((p.stocks * drop) / 100)
+  const key = JSON.stringify([l.date, p.positions, p.cash, p.worth, change])
+  const result = stress(l, day.close, change)
+  const direction = change > 0 ? '漲幅' : '跌幅'
   return (
     <section className="tf-card">
       <header>
@@ -600,50 +666,89 @@ function StressTest({ ledger: l, day, log }: Shared) {
       </header>
       <div className="tf-card-body">
         <p className="tf-muted">
-          若所有委託以今天收盤價成交，再遇到股票與 ETF 同步下跌，帳戶會有什麼變化？
+          今日委託成交後，假設所有股票與 ETF 同步漲跌。空單遇上漲會虧損，達門檻時會自動回補。
         </p>
+        <div className="tf-switch">
+          <button
+            type="button"
+            aria-pressed={change < 0}
+            onClick={() => setChange(-Math.min(50, Math.abs(change)))}
+          >
+            下跌
+          </button>
+          <button type="button" aria-pressed={change > 0} onClick={() => setChange(Math.abs(change))}>
+            上漲
+          </button>
+        </div>
         <div className="tf-row">
-          <span>假設跌幅</span>
-          <strong className="tf-warn">−{drop}%</strong>
+          <span>假設{direction}</span>
+          <strong className="tf-warn">
+            {change > 0 ? '+' : '−'}
+            {Math.abs(change)}%
+          </strong>
         </div>
         <input
           type="range"
           min="5"
-          max="50"
+          max={change > 0 ? 150 : 50}
           step="5"
-          value={drop}
-          aria-label="假設跌幅"
-          onChange={(e) => setDrop(Number(e.target.value))}
+          value={Math.abs(change)}
+          aria-label={'假設' + direction}
+          onChange={(e) => setChange(Math.sign(change) * Number(e.target.value))}
         />
         <button
           type="button"
           className="tf-primary"
           disabled={tested === key}
           onClick={() => {
-            log('R', '持股壓力試算', JSON.stringify({ drop, stocks: p.stocks, loss }))
+            log(
+              'R',
+              '持股壓力試算',
+              JSON.stringify({
+                change,
+                longs: p.longs,
+                shorts: p.shorts,
+                gain: result.gain,
+                forced: result.forced,
+              }),
+            )
             setTested(key)
           }}
         >
-          {tested === key ? '已完成試算' : '計算跌幅影響'}
+          {tested === key ? '已完成試算' : '計算' + direction + '影響'}
         </button>
         {tested === key && (
           <div role="status" className="tf-preview">
             <div className="tf-row">
-              <span>預估市場損失</span>
-              <strong className="tf-warn">{money(loss)}</strong>
+              <span>{result.gain > 0 ? '預估市場獲利' : '預估市場損失'}</span>
+              <strong className={result.gain > 0 ? 'tf-good' : 'tf-warn'}>
+                {money(Math.abs(result.gain))}
+              </strong>
             </div>
             <div className="tf-row">
               <span>衝擊後帳戶淨值</span>
-              <b>{money(o.worth - loss)}</b>
+              <b>{money(result.worth)}</b>
             </div>
             <div className="tf-row">
               <span>仍持有的現金</span>
-              <b>{money(p.cash)}</b>
+              <b>{money(result.cash)}</b>
             </div>
+            {p.shorts > 0 && (
+              <div className="tf-row">
+                <span>觸發強制回補</span>
+                <b>{result.forced} 檔</b>
+              </div>
+            )}
+            {result.shortDebt > 0 && (
+              <div className="tf-row tf-warn">
+                <span>回補欠款</span>
+                <b>{money(result.shortDebt)}</b>
+              </div>
+            )}
             <p className="tf-muted">
-              {p.stocks === 0
+              {p.longs === 0 && p.shorts === 0
                 ? '目前沒有市場部位。可以先回交易頁擬單再來試算。'
-                : '比較不賣股票時，現金是否足以應付下筆支出。'}
+                : '此為單次收盤情境，不含未來收支。可比較現金是否足夠支應下筆支出。'}
             </p>
           </div>
         )}

@@ -45,7 +45,7 @@ const buy = (value: number): Order => ({ side: 'buy', sym: 'AAPL', value })
 const sell = (value: number): Order => ({ side: 'sell', sym: 'AAPL', value })
 
 describe('交易帳簿', () => {
-  it('按金額下單，預覽用可見收盤，隔夜以真正下一交易日開盤成交一次', () => {
+  it('休市夜確認後，按當天畫面價成交一次，整段行情都計價', () => {
     const a = initial()
     const b = plan(a, buy(5000)).ledger
     expect(a.orders).toEqual([])
@@ -53,17 +53,19 @@ describe('交易帳簿', () => {
     const d = frame(start, 50, 48, '2020-04-20')
     const { ledger: c, lines } = settle(b, d)
     expect(b.positions.AAPL.shares).toEqual(0)
-    expect(lines[0]).toContain('2020-02-18')
-    expect(c.positions.AAPL).toEqual({ shares: 100, cost: 50 })
+    expect(lines[0]).toContain('2020-02-17 公司1 買入')
+    expect(c.trades).toHaveLength(1)
+    expect(c.trades[0]).toMatchObject({ date: start, shares: 50, price: 100, amount: 5000 })
+    expect(c.positions.AAPL).toEqual({ shares: 50, cost: 100 })
     expect(c.cash).toBe(5000)
     expect(c.orders).toEqual([])
-    expect(c.history.map((p) => p.value)).toEqual([10000, 9900, 9800])
-    expect(overview(c, prices(48))).toMatchObject({ stocks: 4800, worth: 9800, unrealized: -200 })
+    expect(c.history.map((p) => p.value)).toEqual([10000, 7450, 7400])
+    expect(overview(c, prices(48))).toMatchObject({ stocks: 2400, worth: 7400, unrealized: -2600 })
     expect(settle(c, d).ledger).toBe(c)
   })
   it('買入更新加權成本，部分賣出只認列該筆損益，賣完清除成本', () => {
     const fill = (l: Ledger, order: Order, px: number) =>
-      settle(plan(l, order).ledger, frame(l.date, px, px)).ledger
+      settle(plan(l, order).ledger, { ...frame(l.date, 999, px), close: prices(px) }).ledger
     const first = fill(initial(), buy(1500), 30)
     const both = fill(first, buy(3500), 70)
     expect(both.positions.AAPL).toEqual({ shares: 100, cost: 50 })
@@ -91,24 +93,25 @@ describe('交易帳簿', () => {
     const bought = settle(b, frame()).ledger
     expect(plan(plan(bought, sell(1)).ledger, { side: 'buy', sym: 'KO', value: 1 }).ok).toBe(false)
   })
-  it('無效金額、過度精細股數、無持股放空及缺價都不能成交', () => {
+  it('無效金額、過度精細股數、無持股賣出及缺價都不能成交', () => {
     for (const input of [NaN, Infinity, -4, 0, 0.9, 10000.01, 3.141])
       expect(plan(initial(), buy(input)).ok).toBe(false)
     expect(plan(initial(), sell(1)).ok).toBe(false)
-    const missing = settle(plan(initial(), buy(1000)).ledger, frame(start, 0))
+    const missing = settle(plan(initial(), buy(1000)).ledger, { ...frame(), close: prices(0) })
     expect(missing.lines[0]).toContain('未成交')
     expect(missing.ledger.cash).toBe(10000)
     const bought = settle(plan(initial(), buy(1000)).ledger, frame()).ledger
     expect(plan(bought, sell(0.000000001)).ok).toBe(false)
     expect(plan(bought, sell(21)).ok).toBe(false)
   })
-  it('假日先扣款，缺額不造成負現金或墊款', () => {
+  it('今日先成交，次日假日再扣款，缺額不造成負現金或墊款', () => {
     const a = plan(initial([{ date: '2020-02-18', title: '學費', amount: 4000 }]), buy(9500)).ledger
     const d = frame(start, 50, 50, '2020-02-20')
     const result = settle(a, { ...d, settleDate: '2020-02-19' })
-    expect(result.ledger.cash).toBe(6000)
-    expect(result.ledger.trades).toHaveLength(0)
-    expect(result.lines.join(' ')).toContain('現金不足')
+    expect(result.ledger.cash).toBe(0)
+    expect(result.ledger.trades).toHaveLength(1)
+    expect(result.ledger.bills[0]).toMatchObject({ paid: 500, late: true })
+    expect(result.lines.join(' ')).toContain('待補 $3,500.00')
   })
 })
 
@@ -160,12 +163,15 @@ describe('銀行合約與財務規劃', () => {
     const a = initial([{ title: '學費', date: due, amount: 500 }])
     const borrowed = transact(a, px, { type: 'loan', amount: 2500 }).ledger
     const pledged = plan(borrowed, buy(12500)).ledger
-    const b = settle(pledged, frame(start, 50, 50, due)).ledger
+    const b = settle(pledged, { ...frame(start, 99, 50, due), close: prices(50) }).ledger
     expect(b.cash).toBe(0)
     expect(b.bills[0]).toMatchObject({ late: true, paid: 0 })
     const owed = payoff(terms('loan', start, 2500))
     expect(overview(b, prices(50))).toMatchObject({ debt: owed, arrears: 500, worth: cents(12000 - owed) })
-    const c = settle(plan(b, sell(250)).ledger, frame(due, 50, 50, after(due, 30))).ledger
+    const c = settle(plan(b, sell(250)).ledger, {
+      ...frame(due, 99, 50, after(due, 30)),
+      close: prices(50),
+    }).ledger
     expect(overview(c, px).debt).toBe(owed)
     const d = transact(transact(c, px, { type: 'repay' }).ledger, px, { type: 'clear' }).ledger
     expect(d.loan).toBeNull()
@@ -205,7 +211,8 @@ describe('銀行合約與財務規劃', () => {
     const a = initial([{ date: after(start, 30), title: '學費', amount: 3500 }])
     const saved = transact(a, px, { type: 'deposit', amount: 5000 }).ledger
     const planned = plan(saved, buy(2000)).ledger
-    const projection = cashSchedule(planned, px, after(start, 1))
+    const projection = cashSchedule(planned, px)
+    expect(projection[0].date).toBe(start)
     expect(projection.map((row) => row.balance)).toEqual([3000, -500, 4518.49])
     expect(projection.map((row) => row.shortfall)).toEqual([0, 500, 0])
     expect(planned.cash).toBe(5000)

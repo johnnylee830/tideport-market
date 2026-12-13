@@ -371,6 +371,19 @@ export function App() {
     )
   }
   const resume = (game: Game) => {
+    if (game.mode !== 'study' && game.record.activity.version !== VERSION && !game.record.completed) {
+      if (
+        game.ledger.orders.length &&
+        !window.confirm(
+          '新版以當日畫面報價成交。要保留舊版待成交委託，改用當日價並在睡前再次確認嗎？取消會返回存檔列表。',
+        )
+      )
+        return
+      game = {
+        ...game,
+        record: { ...game.record, activity: { ...game.record.activity, version: VERSION } },
+      }
+    }
     const list = createMarket(game.mode, game.seed, undefined, studyDaysOf(game.record.activity))
     open(game.record.completed ? game : append(game, list[game.i], 'system', 'resume'), list)
   }
@@ -491,7 +504,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.2.1　/　歷史事件 × 模擬行情</span>
+            <span>V 1.3.0　/　歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>

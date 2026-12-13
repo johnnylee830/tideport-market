@@ -150,9 +150,9 @@ describe('自由模式直達與事件暫停', () => {
     expect(daily.trades).toHaveLength(2)
     for (const order of original.orders) {
       const fills = daily.trades.filter((t) => t.order.sym === order.sym)
-      const price = days[0].nextOpen[order.sym]
+      const price = days[0].close[order.sym]
       expect(fills).toHaveLength(1)
-      expect(fills[0]).toMatchObject({ date: days[0].settleDate, amount: order.value, price })
+      expect(fills[0]).toMatchObject({ date: days[0].date, amount: order.value, price })
       expect(daily.positions[order.sym].shares).toBeCloseTo(order.value / price, 7)
     }
     expect(daily.funds).toHaveLength(0)

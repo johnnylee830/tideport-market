@@ -3,8 +3,10 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Activity, StudyRecord, Code } from '../src/contracts'
+import type { Activity, StudyRecord, Code, EventRow } from '../src/contracts'
 import { Patterns } from '../src/research/Patterns'
+import { StudyMetrics } from '../src/research/StudyMetrics'
+import { learning, learningGroups, learningSummary } from '../src/research/learning'
 import type { AddressInfo } from 'node:net'
 import { createCollector } from '../src/research/server.mjs'
 import { lagOne, sequences, sourceRates, sds, type Observation } from '../src/research/lsa'
@@ -17,7 +19,15 @@ import {
   issues,
   transitions,
 } from '../src/research/report'
-import { VERSION, type Config, type Data, login, join, saveStudy } from '../src/research/client'
+import {
+  VERSION,
+  type Config,
+  type Data,
+  login,
+  join,
+  saveStudy,
+  validStudyProgress,
+} from '../src/research/client'
 
 const testActivity: Activity = {
   group: 'A',
@@ -62,6 +72,43 @@ function testRecord(activity: Activity = testActivity): StudyRecord {
     post: [],
     transfer: [],
     reflection: '',
+  }
+}
+function lessonRecord(
+  activity: Activity = { ...testActivity, design: 'school' },
+  required = false,
+): StudyRecord {
+  const record = testRecord(activity)
+  const topic = { id: 'risk', title: 'risk' }
+  const prefix = required ? 'forced:' : ''
+  const events: [EventRow['code'], string, object][] = [
+    ['N', '讀消息', { channel: 'news' }],
+    ['F', '預告', { channel: 'calendar' }],
+    ['S', '來源', { channel: 'source' }],
+    ['P', '擬單', { value: 10 }],
+    ['V', '改單', { value: 12 }],
+    ['L', prefix + '開啟小學堂', { ...topic, required }],
+    ['I', '操作教材', { ...topic, value: 3 }],
+    ['Q', prefix + '回答理解檢核', { ...topic, required, answer: 0, correct: true }],
+    ['K', prefix + '完成課程', { ...topic, required }],
+    ['system', 'lesson-time', { ...topic, seconds: 4, required }],
+    ['V', '改單', { value: 14 }],
+    ['T', '交易', {}],
+    ['L', '開啟小學堂', { ...topic, required: false }],
+    ['system', 'lesson-time', { ...topic, seconds: 8, required: false }],
+  ]
+  const answer = { id: 'one', question: 'one', answer: 'a', reason: '', confidence: 2 }
+  return {
+    ...record,
+    events: events.map(([code, action, detail], index) => ({
+      ...record.events[0],
+      code,
+      action,
+      detail: JSON.stringify(detail),
+      index,
+    })),
+    pre: [{ ...answer, score: 0 }],
+    post: [{ ...answer, score: 1 }],
   }
 }
 function completedPilot(activity: Activity): StudyRecord {
@@ -203,34 +250,145 @@ describe('研究歷程', () => {
     expect(currentActivityData({ ...config, studyDays: 36 }, data).records).toEqual([full])
     for (const table of Object.values(exportRows(current))) {
       const [labels, first] = table.split('\r\n')
-      expect(first.split(',')[labels.split(',').indexOf('"studyDays"')]).toBe('"10"')
+      expect(labels).toContain('"studyDays"')
+      if (first) expect(first.split(',')[labels.split(',').indexOf('"studyDays"')]).toBe('"10"')
     }
     expect(exportRows(current).participants).toContain('"481"')
     expect(exportRows({ records: [full], reviews: [], waiting: [] }).participants).toContain('"36"')
     expect(transitions(lagOne([['N', 'S']]).cells, 10).split('\r\n')[1]).toMatch(/"10"$/)
   })
-  it('舊版主機拒絕短活動前不送出建立與加入，36 日活動仍可建立', async () => {
-    const config: Config = {
-      ...testActivity,
-      studyDays: 10,
-      created: '2026-01-01',
-      closed: false,
-      name: 'pilot',
+  it('小學堂依次數、主題與組別保留實際開啟、完成、計時、答題及前後改單', () => {
+    const r = lessonRecord()
+    const row = learning(r)
+    const summary = learningSummary([row])
+    expect(summary).toMatchObject({
+      users: 1,
+      visits: 2,
+      optional: 2,
+      required: 0,
+      completed: 1,
+      completionRate: 0.5,
+      interactions: 1,
+      attempts: 1,
+      correct: 1,
+      accuracy: 1,
+      timed: 2,
+      seconds: 12,
+      before: 1,
+      after: 1,
+      other: 0,
+      pre: 0,
+      post: 1,
+      paired: 1,
+      change: 1,
+    })
+    expect(summary.topics).toEqual([
+      expect.objectContaining({ id: 'risk', visits: 2, completed: 1, seconds: 12, attempts: 1 }),
+    ])
+    expect(summary.sources.map((s) => [s.channel, s.count, s.share])).toEqual(
+      ['news', 'calendar', 'source'].map((c) => [c, 1, 1 / 3]),
+    )
+    expect(row.orders[2]).toMatchObject({
+      stage: 'after',
+      topic: 'risk',
+      previous: '改單 · {"value":12}',
+    })
+    const interrupted = learning({ ...r, events: r.events.slice(0, 7), post: [] })
+    expect(learningSummary([interrupted])).toMatchObject({
+      visits: 1,
+      completed: 0,
+      accuracy: null,
+      seconds: null,
+      paired: 0,
+      change: null,
+    })
+    const b = testRecord({ ...r.activity, participant: 'b', group: 'B' })
+    expect(learningGroups([row, learning(b)])[1]).toMatchObject({
+      group: 'B',
+      access: false,
+      completionRate: null,
+      accuracy: null,
+    })
+    const data = { records: [r, b], waiting: [], reviews: [] }
+    const files = exportRows(data)
+    for (const table of [
+      files.participants,
+      files.lessons,
+      files.visits,
+      files.revisions,
+      files.sources,
+      files.groups,
+    ]) {
+      expect(table).toContain('"school","可選學堂"')
     }
+    expect(files.groups).toContain('"school","無學堂"')
+    expect(files.revisions).toContain('"after","risk","V","改單')
+    const html = renderToStaticMarkup(createElement(StudyMetrics, { data, design: 'school' }))
+    expect(html).toContain('完成 1 / 2')
+    expect(html).toContain('這一組沒有小學堂')
+    const empty = renderToStaticMarkup(
+      createElement(StudyMetrics, { data: { ...data, records: [] }, design: 'school' }),
+    )
+    expect(empty).toContain('等待學習紀錄')
+    expect(empty).not.toMatch(/%|<table/)
+  })
+  it('共同操作切斷教材兩端，不將必修當成自選，也不跨活動與設計彙整', () => {
+    const r = lessonRecord()
+    const req = lessonRecord({ ...testActivity, design: 'required' }, true)
+    const asStrings = (record: StudyRecord, common: boolean) =>
+      selected([record], 'all', 'all', false, common).map((s) => s.codes.join(''))
+    expect(asStrings(r, false)).toEqual(['NFSPVLIQKVTL'])
+    expect(asStrings(req, false)).toEqual(['NFSPV', 'I', 'VTL'])
+    for (const record of [r, req]) expect(asStrings(record, true)).toEqual(['NFSPV', 'VT'])
+    expect(learningSummary([learning(req)])).toMatchObject({
+      required: 1,
+      optional: 1,
+      completed: 1,
+      attempts: 1,
+      interactions: 1,
+    })
+    expect(selected([r, req], 'all', 'all', false)).toEqual([])
+    expect(selected([r, lessonRecord({ ...r.activity, code: 'other' })], 'all', 'all', false)).toEqual(
+      [],
+    )
+    const invalid = [
+      { ...r, activity: { ...r.activity, group: 'B' as const } },
+      { ...r, activity: testActivity },
+      { ...req, activity: { ...req.activity, group: 'B' as const } },
+      { ...r, events: r.events.map((e) => (e.code === 'Q' ? { ...e, detail: '{}' } : e)) },
+    ]
+    expect(invalid.map(validStudyProgress)).toEqual([false, false, false, false])
+    const archive = { ...r, activity: { ...r.activity, version: 'tideport-v2' } }
+    const config: Config = {
+      ...r.activity,
+      closed: false,
+      created: '2026-01-01',
+      name: 'pilot',
+      group: 'random',
+    }
+    expect(
+      currentActivityData(config, { records: [r, req, archive, ...invalid], waiting: [], reviews: [] })
+        .records,
+    ).toEqual([r])
+  })
+  it('舊版主機無法開啟新版活動，兩種長度都在送出加入資料前攔截', async () => {
     const fake = vi.fn(async (url: string) => {
       if (url.endsWith('/login')) return Response.json({ token: 'test' })
-      if (url.endsWith('/capabilities')) return Response.json({ error: 'unknown' }, { status: 404 })
+      if (url.endsWith('/capabilities'))
+        return Response.json({ version: 'tideport-v2', supportedStudyDays: [10, 36] })
       return Response.json({ code: 'ABCDEF1234' })
     })
     vi.stubGlobal('fetch', fake)
     try {
       const url = 'https://test.invalid'
-      const user = await login(url, 'test')
-      await expect(user.create(config)).rejects.toThrow('10 日')
-      expect(fake).toHaveBeenCalledTimes(1)
-      await expect(join(url, 'T123456789', ['student'])).rejects.toThrow('10 日')
-      expect(fake).toHaveBeenCalledTimes(2)
-      expect(await user.create({ ...config, studyDays: 36 })).toBe('ABCDEF1234')
+      await expect(login(url, 'test')).rejects.toThrow('本期研究設計')
+      for (const code of ['T123456789', 'A123456789'])
+        await expect(join(url, code, ['student'])).rejects.toThrow('本期研究設計')
+      expect(fake.mock.calls.map(([url]) => url.split('/').at(-1))).toEqual([
+        'login',
+        'capabilities',
+        'capabilities',
+      ])
     } finally {
       vi.unstubAllGlobals()
     }
@@ -251,7 +409,7 @@ describe('研究歷程', () => {
         name: 'pilot',
       }
       const full = await user.create(config)
-      const short = await user.create({ ...config, studyDays: 10 })
+      const short = await user.create({ ...config, studyDays: 10, design: 'required' })
       expect(short).toMatch(/^T[0-9A-F]{9}$/)
       expect((await user.list()).map((a) => a.studyDays).sort()).toEqual([10, 36])
       await user.close(short, true)
@@ -260,6 +418,9 @@ describe('研究歷程', () => {
       await user.close(short, false)
       const activity = await join('', short, ['student'])
       expect(activity.studyDays).toBe(10)
+      expect(activity.design).toBe('required')
+      expect(await saveStudy(testRecord({ ...activity, design: 'school' }))).toContain('研究設計')
+      await expect(user.create({ ...config, version: 'tideport-v2' })).rejects.toThrow('活動版本')
       expect(await saveStudy(testRecord({ ...activity, studyDays: 36 }))).toContain('活動天數')
       expect(await saveStudy({ ...testRecord(activity), completed: true })).toContain('決策日')
     } finally {
@@ -293,13 +454,19 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     expect((await asset.text()).length).toBeGreaterThan(8)
     expect((await fetch(new URL('/src/research/server.mjs', url))).status).toBe(404)
     expect((await post('login', { password }, '', 'https://external.example')).status).toBe(403)
-    expect((await post('login', { password: 'something else' })).status).toBe(401)
-    const admin = (await post('login', { password })).data.token
+    expect((await post('login', { password, version: 'tideport-v2' })).status).toBe(409)
+    expect((await post('login', { password: 'something else', version: VERSION })).status).toBe(401)
+    const admin = (await post('login', { password, version: VERSION })).data.token
     const op = (op: string, body = {}) => post('research', { ...body, op }, admin)
     const code = (
       await op('create', { activity: { name: '預試', roleId: 'student', group: 'B', version: VERSION } })
     ).data.code
     expect((await post('capabilities', {})).data.supportedStudyDays).toEqual([10, 36])
+    expect((await post('capabilities', {})).data.supportedDesigns).toEqual([
+      'school',
+      'required',
+      'guidance',
+    ])
     const pilotSettings = {
       name: 'pilot',
       roleId: 'worker',
@@ -317,6 +484,31 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     expect(pilotCode).toMatch(/^T[0-9A-F]{9}$/)
     expect((await op('list')).data.activities).toHaveLength(1)
     expect((await op('list', { supportedStudyDays: [10, 36] })).data.activities).toHaveLength(2)
+    expect((await op('create', { activity: { ...pilotSettings, design: 'other' } })).status).toBe(400)
+    for (const [design, group, required, status] of [
+      ['school', 'A', false, 200],
+      ['school', 'B', false, 409],
+      ['required', 'A', true, 200],
+      ['required', 'B', false, 200],
+      ['required', 'B', true, 409],
+      ['guidance', 'A', false, 409],
+    ] as const) {
+      const created = (await op('create', { activity: { ...pilotSettings, design, group } })).data
+      expect(created.design).toBe(design)
+      const user = (
+        await post('join', { code: created.code, version: VERSION, supportedStudyDays: [10, 36] })
+      ).data
+      expect(user.activity).toMatchObject({ design, group, studyDays: 10 })
+      const sample = lessonRecord(user.activity, required)
+      const mismatch = {
+        ...sample,
+        activity: { ...sample.activity, design: design === 'school' ? 'required' : 'school' },
+      }
+      expect((await post('sync', mismatch, user.token)).status).toBe(409)
+      expect((await post('sync', sample, user.token)).status).toBe(status)
+      const detail = (await op('detail', { code: created.code })).data
+      expect(detail.records).toHaveLength(status === 200 ? 1 : 0)
+    }
     const joining = { code: pilotCode, version: VERSION }
     expect((await post('join', joining)).status).toBe(409)
     expect((await post('join', { ...joining, supportedStudyDays: [36] })).status).toBe(409)

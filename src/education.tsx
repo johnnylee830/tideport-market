@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import { BookOpen, ArrowRight, Lightbulb, Check, Flag, SquareArrowOutUpRight } from 'lucide-react'
-import { studyDaysOf, type Answer, type Day } from './contracts'
+import { company } from './Trading'
+import { symbols, studyDaysOf, type Answer, type Day } from './contracts'
 import { roles, money, type Game, type Round, marks } from './game'
 import { chapters } from './market'
 import { overview } from './finance'
 
+export const statementText = (line: string, study: boolean) =>
+  line.replace(/公司([1-7])/g, (_, n) => company(symbols[Number(n) - 1], study))
 export const support = [
   [
     '我會先扣掉最近到期的帳單，再估算能放在市場多久。若三檔公司都靠同一條供應鏈，持股看起來分散，收入卻可能一起受影響。',
@@ -65,9 +68,9 @@ export function Guide({ g, onStart }: { g: Game; onStart: () => void }) {
         </p>
         <div className="steps">
           {[
-            '讀今天的快訊，打開資料來源，看看朋友說了什麼。',
+            '讀今天的快訊，到「情報」看事件日曆和手機消息，查核原始出處。',
             '到「市場」比較個股與大盤，或到「銀行」規劃存款。',
-            '收盤後留下委託，也可以觀望。按「睡覺」後，於下次開盤成交。',
+            '儲存買賣、放空或回補委託，也可以觀望。睡前確認時按當日畫面報價成交，再推進時間。',
           ].map((s, i) => (
             <p key={s}>
               <b>0{i + 1}</b>
@@ -83,6 +86,13 @@ export function Guide({ g, onStart }: { g: Game; onStart: () => void }) {
               ' 個決策日。睡覺後跳到下一幕，期間的資產與帳單照常結算。'}{' '}
           {g.custom ? '價格來自本機匯入。' : '市場採教學模擬報價。'} 皆以美元計價，無真實交易。
         </p>
+        {g.mode === 'study' &&
+          g.record.activity.design === 'required' &&
+          g.record.activity.group === 'A' && (
+            <aside className="pilot-brief">
+              首次遇到當日指定主題，請在睡前完成小學堂的檢核並閱讀解說。已完成的主題免重修。
+            </aside>
+          )}
         {g.mode === 'study' && studyDaysOf(g.record.activity) === 10 && (
           <aside className="pilot-brief">
             第 3、7 日睡前請寫下決策理由。第 10 日之後，還有兩次獨立任務、後測和反思。
@@ -301,7 +311,7 @@ export function Reflection({
               <summary>查看本次成交與收支</summary>
               {finalRound.lines.map((line, i) => (
                 <span className="statement" key={i}>
-                  {line}
+                  {statementText(line, mandatory)}
                 </span>
               ))}
             </details>
@@ -336,7 +346,8 @@ export function Debrief({ g, days, home }: { g: Game; days: Day[]; home: () => v
     m = overview(l, days.at(-1)!.nextClose)
   const score = (answers: Answer[]) => answers.reduce((sum, a) => sum + (a.score || 0), 0)
   const trial = (decision.cash * fraction) / 100,
-    alt = trial * (d.nextClose[d.news.focus] / d.nextOpen[d.news.focus] - 1)
+    alt =
+      trial * (days[receipt.index + receipt.count - 1].nextClose[d.news.focus] / d.close[d.news.focus] - 1)
   return (
     <div className="shell debrief">
       <section className="paper pad">
@@ -409,6 +420,16 @@ export function Debrief({ g, days, home }: { g: Game; days: Day[]; home: () => v
           <br />
           {decision.reason || '當時沒有留下筆記。'}
         </aside>
+        {receipt.lines.length > 0 && (
+          <details>
+            <summary>結算明細（{receipt.lines.length} 筆）</summary>
+            {receipt.lines.map((line, i) => (
+              <span className="statement" key={i}>
+                {statementText(line, g.mode === 'study')}
+              </span>
+            ))}
+          </details>
+        )}
         {!reveal ? (
           <button className="primary" onClick={() => see(true)}>
             揭曉之後的變化
@@ -423,7 +444,7 @@ export function Debrief({ g, days, home }: { g: Game; days: Day[]; home: () => v
               <input type="range" value={fraction} onChange={(e) => size(+e.target.value)} />
             </label>
             <p>
-              以 {d.settleDate} 開盤價投入 {money(trial)}，至 {d.nextDate} 單筆損益為{' '}
+              以 {d.date} 當日報價投入 {money(trial)}，至 {receipt.date} 單筆損益為{' '}
               <strong>{money(alt)}</strong>。此試算只隔離該筆交易，未扣生活費，不改變原始答案。
             </p>
           </>

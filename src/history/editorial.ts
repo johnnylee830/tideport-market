@@ -9,7 +9,7 @@ const apple = 'https://www.apple.com/newsroom/2020/'
 // Publication dates refer to the cited item, even when a later bulletin
 // revisits it. Summaries and classroom dialogue are written for the game.
 type Reference = [string, string, string?]
-const references = {
+export const references = {
   oct19: ['2019-10-30', '聯準會聲明', fed('2019-10-30')],
   support: ['2020-03-23', '聯準會聲明', fed('2020-03-23')],
   interim: [
@@ -142,7 +142,7 @@ const campaign: Article[] = [
     'AAPL',
     'alert',
     '休市夜，手機大廠下修展望',
-    '今天美股休市。{AAPL} 預期無法達到原先的季度營收指引。螢幕沿用 2 月 14 日收盤價，委託等到 2 月 18 日開盤才成交。',
+    '今天美股休市。{AAPL} 預期無法達到原先的季度營收指引。遊戲沿用 2 月 14 日的收盤價，今晚確認就按這個價格模擬成交。',
     '公告列出兩個原因。手機供應暫時受限，部分工廠復工速度較慢。中國市場的門市關閉或縮短營業時間，需求也受影響。公司未在這份公告中提供新的營收區間。',
     '我猜只是工廠慢幾天，之前不是也很快就補回來了？',
   ],
@@ -427,8 +427,8 @@ const firstPrint: Article[] = [
     'SPY',
     'desk',
     '潮港開市，第一筆錢到了',
-    '這是你在潮港的第一張收盤報。投資帳戶裡有七個可以交易的標的，銀行另有定存與公債。下一次開盤前，先看看月曆上的付款期限。',
-    '你可以試算金額、保存委託，也可以保留現金。委託在睡前確認，下一交易日按開盤價成交。每個正常開市日都有一份收盤報。',
+    '這是你在潮港的第一張收盤報。投資帳戶裡有七個可以交易的標的，銀行另有定存與公債。下單前，先看看月曆上的付款期限。',
+    '你可以試算金額、保存委託，也可以保留現金。睡前確認或快轉時，委託先按今天畫面上的價格成交，再推進日期。每個正常開市日都有一份收盤報。',
     '桌上的收音機和剪報我都留下來了。新工作還習慣嗎？',
   ],
   [
