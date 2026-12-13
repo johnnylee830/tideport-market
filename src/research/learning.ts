@@ -53,9 +53,7 @@ export const proportion = (n: number, d: number) => (d ? n / d : null)
 export const percentage = (v: number | null) => (v === null ? '—' : (v * 100).toFixed(1) + '%')
 export function quiz(answers: Answer[]) {
   const marked = answers.filter((a) => Number.isFinite(a.score))
-  return marked.length && marked.length === answers.length
-    ? marked.reduce((n, a) => n + a.score!, 0)
-    : null
+  return marked.length && marked.length === answers.length ? marked.reduce((n, a) => n + a.score!, 0) : null
 }
 function channel(e: EventRow): Channel {
   const source = detailOf(e).channel
@@ -68,6 +66,7 @@ function channel(e: EventRow): Channel {
 /** The grouping key also guards direct export/analysis calls made outside the activity picker. */
 export function cohortOf(r: StudyRecord) {
   const a = r.activity
+  if (a.general) return JSON.stringify([a.code, a.version, a.general, designOf(a)])
   return JSON.stringify([a.code, a.version, studyDaysOf(a), designOf(a), a.roleId])
 }
 

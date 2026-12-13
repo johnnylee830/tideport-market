@@ -17,10 +17,12 @@ import {
   type Role,
   type Activity,
   type StudyDays,
+  type GeneralMode,
   type StudyRecord,
 } from '../contracts'
 import {
   defaultURL,
+  webCloud,
   login,
   localReady,
   join,
@@ -53,7 +55,7 @@ const edition = (days: StudyDays) => (days === 10 ? '10 日試玩版' : '36 日�
 const studyFlow =
   '兩版都涵蓋六章，包含 5 題前測、2 次獨立任務、5 題後測及反思。試玩版在第 3、7 日填寫決策理由。'
 const matchesEdition = (activity: Config, filter: string) =>
-  filter === 'all' || String(studyDaysOf(activity)) === filter
+  filter === 'all' || (activity.code !== 'GENERAL' && String(studyDaysOf(activity)) === filter)
 function Frame({
   title,
   action,
@@ -178,7 +180,17 @@ export function JoinStudy({
         <h2>
           <ClipboardCheck /> 領取個人代號
         </h2>
-        <Connection {...{ busy, url, setURL, remote, setRemote }} />
+        {webCloud() && remote && url === webCloud() ? (
+          <>
+            <p className="tp-r-status">雲端集中回收　·　請輸入老師提供的代碼</p>
+            <details>
+              <summary>其他回收方式</summary>
+              <Connection {...{ busy, url, setURL, remote, setRemote }} />
+            </details>
+          </>
+        ) : (
+          <Connection {...{ busy, url, setURL, remote, setRemote }} />
+        )}
         <label>
           活動代碼
           <input
@@ -193,9 +205,9 @@ export function JoinStudy({
         </label>
         {short || full ? (
           <p aria-live="polite">
-            <strong className="tp-r-status">{edition(short ? 10 : 36)}</strong> 完成 5
-            題前測後開始遊戲。第 {short ? '3、7' : '3、9、15、21、27、33'} 日需寫下決策理由。
-            遊戲後有兩次獨立任務、5 題後測與反思。
+            <strong className="tp-r-status">{edition(short ? 10 : 36)}</strong> 完成 5 題前測後開始遊戲。第{' '}
+            {short ? '3、7' : '3、9、15、21、27、33'} 日需寫下決策理由。 遊戲後有兩次獨立任務、5
+            題後測與反思。
           </p>
         ) : (
           <p>活動代碼會指定 10 日試玩版或 36 日完整版。{studyFlow}</p>
@@ -219,12 +231,15 @@ export function JoinStudy({
     </Frame>
   )
 }
-function Counts({ data }: { data: Data }) {
+function Counts({ data, general = false }: { data: Data; general?: boolean }) {
   const { people, actions, pairs } = collectionCounts(data)
   return (
     <div className="tp-r-stats tp-r-counts">
       <div>
-        參與者<b>{people} 人</b>
+        {general ? '已同步' : '參與者'}
+        <b>
+          {people} {general ? '局' : '人'}
+        </b>
       </div>
       <div>
         主動行為<b>{actions} 筆</b>
@@ -243,7 +258,30 @@ export function ResearchPanel({ roles, onClose }: Props) {
     [busy, setBusy] = useState(false)
   const [user, setUser] = useState<Researcher | null>(null)
   const first = !remote && !localReady()
+  const cloud = webCloud()
+  const hosted = !!cloud && remote && url === cloud
+  const here = hosted && location.origin === cloud
+  useEffect(() => {
+    if (!here) return
+    let live = true
+    setBusy(true)
+    login(cloud, '')
+      .then((u) => {
+        if (live) setUser(u)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setBusy(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [here, cloud])
   const logout = () => {
+    if (here) {
+      location.assign('/signout-with-chatgpt?return_to=%2F')
+      return
+    }
     void user?.logout().catch(() => {})
     setUser(null)
     setError('')
@@ -258,7 +296,7 @@ export function ResearchPanel({ roles, onClose }: Props) {
           onClose()
         }}
       >
-        <Workspace {...{ roles, user, logout, remote }} />
+        <Workspace {...{ roles, user, logout, remote, hosted }} />
       </Frame>
     )
   return (
@@ -268,6 +306,10 @@ export function ResearchPanel({ roles, onClose }: Props) {
           className="tp-r-box"
           onSubmit={async (e) => {
             e.preventDefault()
+            if (hosted) {
+              location.assign(cloud + '/owner')
+              return
+            }
             setBusy(true)
             setError('')
             try {
@@ -284,23 +326,62 @@ export function ResearchPanel({ roles, onClose }: Props) {
             <ShieldCheck /> {first ? '設定本機密碼' : '研究者登入'}
           </h2>
           <p>登入後可建立 10 日試玩版或 36 日完整版活動，取得參與者使用的活動代碼。</p>
-          <Connection {...{ busy, url, setURL, remote, setRemote }} />
-          <label>
-            {first ? '建立密碼，至少 10 字元' : '研究者密碼'}
-            <input
-              required
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              minLength={remote ? 16 : 10}
-              autoComplete={first ? 'new-password' : 'current-password'}
-            />
-          </label>
-          {first && <p>密碼可解鎖這部裝置的本機研究紀錄，無法重設。請自行妥善保管。</p>}
-          {error && <p role="alert">{error}</p>}
-          <button className="tp-r-primary" disabled={busy}>
-            {busy ? '驗證中…' : first ? '建立本機研究空間' : '登入工作站'}
-          </button>
+          {hosted ? (
+            <>
+              <p>
+                使用主持人的 ChatGPT 帳號登入，查看通用組或建立研究活動。學生請從首頁「加入研究」輸入代碼。
+              </p>
+              <button className="tp-r-primary" type="submit" disabled={busy}>
+                {busy ? '正在核對權限…' : '登入雲端研究後台'}
+              </button>
+              <details>
+                <summary>本機試用與自設主機</summary>
+                <p>舊的本機活動和資料仍留在原瀏覽器。</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setURL('')
+                    setRemote(false)
+                  }}
+                >
+                  切換到本機試用
+                </button>
+              </details>
+            </>
+          ) : (
+            <>
+              {cloud && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRemote(true)
+                    setURL(cloud)
+                    setPassword('')
+                    setError('')
+                  }}
+                >
+                  改用雲端集中回收
+                </button>
+              )}
+              <Connection {...{ busy, url, setURL, remote, setRemote }} />
+              <label>
+                {first ? '建立密碼，至少 10 字元' : '研究者密碼'}
+                <input
+                  required
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={remote ? 16 : 10}
+                  autoComplete={first ? 'new-password' : 'current-password'}
+                />
+              </label>
+              {first && <p>密碼可解鎖這部裝置的本機研究紀錄，無法重設。請自行妥善保管。</p>}
+              {error && <p role="alert">{error}</p>}
+              <button className="tp-r-primary" disabled={busy}>
+                {busy ? '驗證中…' : first ? '建立本機研究空間' : '登入工作站'}
+              </button>
+            </>
+          )}
         </form>
         <section className="tp-r-box">
           <h2>本頁已載入的研究資料</h2>
@@ -317,7 +398,11 @@ export function ResearchPanel({ roles, onClose }: Props) {
 
 function Invitation({ code }: { code: string }) {
   const [copied, setCopied] = useState<boolean | null>(null)
-  const link = location.origin + location.pathname + '#join=' + encodeURIComponent(code)
+  const cloud = webCloud() === location.origin
+  const link =
+    (cloud ? 'https://johnnylee830.github.io/tideport-market/' : location.origin + location.pathname) +
+    '#join=' +
+    encodeURIComponent(code)
   return (
     <div className="tp-r-invite">
       <div className="tp-r-row">
@@ -340,8 +425,9 @@ function Invitation({ code }: { code: string }) {
         <input aria-label="邀請連結" readOnly value={link} onFocus={(e) => e.target.select()} />
       )}
       <small>
-        連結只會帶入活動代碼。請另行提供研究服務網址，提醒參與者核對後再加入。localhost
-        網址僅限本機使用。
+        {cloud
+          ? '傳送上方活動代碼或邀請連結即可。學生在「加入研究」輸入代碼，回收位置已設定。'
+          : '連結只會帶入活動代碼，請另附回收服務網址。localhost 僅限本機使用。'}
       </small>
     </div>
   )
@@ -352,10 +438,16 @@ function Workspace({
   user,
   logout,
   remote,
-}: Pick<Props, 'roles'> & { user: Researcher; logout: () => void; remote: boolean }) {
+  hosted,
+}: Pick<Props, 'roles'> & { user: Researcher; logout: () => void; remote: boolean; hosted: boolean }) {
   const [configs, setConfigs] = useState<Config[]>([]),
     [code, setCode] = useState(''),
-    [data, setData] = useState<Data>(blank)
+    [rawData, setData] = useState<Data>(blank)
+  const [generalMode, modeSet] = useState<GeneralMode>('10')
+  const general = code === 'GENERAL'
+  const data = general
+    ? { ...rawData, records: rawData.records.filter((r) => r.activity.general === generalMode) }
+    : rawData
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
     [error, setError] = useState('')
@@ -371,9 +463,14 @@ function Workspace({
   const seq = useRef(0)
   const newActivity = useRef<HTMLButtonElement>(null)
   const activity = configs.find((c) => c.code === code)
-  const activeDays = activity && studyDaysOf(activity)
+  const activeDays: StudyDays | undefined = general
+    ? generalMode === '10'
+      ? 10
+      : 36
+    : activity && studyDaysOf(activity)
+  const dayLabel = generalMode === 'free' && general ? '自由遊玩' : edition(activeDays || 10)
   const activeDesign = activity ? designOf(activity) : 'school'
-  const file = code + '-' + activeDays + 'd-' + activeDesign
+  const file = code + '-' + (general ? generalMode : activeDays + 'd') + '-' + activeDesign
   const { records, reviews, waiting } = data
   async function load(
     target?: string,
@@ -401,6 +498,12 @@ function Workspace({
       setEditionFilter(nextFilter)
       setArchives(list.filter((a) => a.version !== VERSION))
       setCode(active)
+      if (active === 'GENERAL' && target !== 'GENERAL')
+        modeSet(
+          (['10', '36', 'free'] as const).find((mode) =>
+            payload.records.some((r) => r.activity.general === mode),
+          ) || '10',
+        )
       setData(payload)
       setAdding(!all.length)
       setNotice(success)
@@ -429,7 +532,9 @@ function Workspace({
   return (
     <>
       <div className="tp-r-row">
-        <b className="tp-r-status">{remote ? '集中回收 · 已登入' : '本機試用 · 私人裝置'}</b>
+        <b className="tp-r-status">
+          {hosted ? '雲端集中回收 · 已登入' : remote ? '集中回收 · 已登入' : '本機試用 · 私人裝置'}
+        </b>
         <button disabled={busy} onClick={() => load(code)}>
           <RefreshCw />
           重新整理
@@ -462,7 +567,7 @@ function Workspace({
             value={code}
             disabled={busy}
             onChange={(e) => {
-              setTab(0)
+              if (tab !== 1 && tab !== 4) setTab(0)
               void load(e.target.value)
             }}
           >
@@ -470,7 +575,15 @@ function Workspace({
               .filter((a) => matchesEdition(a, editionFilter))
               .map((a) => (
                 <option key={a.code} value={a.code}>
-                  {edition(studyDaysOf(a))}　{a.name}　{a.code}　{designs[designOf(a)].title}
+                  {a.code === 'GENERAL'
+                    ? '通用組　／　無活動代碼'
+                    : edition(studyDaysOf(a)) +
+                      '　' +
+                      a.name +
+                      '　' +
+                      a.code +
+                      '　' +
+                      designs[designOf(a)].title}
                 </option>
               ))}
           </select>
@@ -588,7 +701,10 @@ function Workspace({
           </div>
           <p>兩版都涵蓋六章，包含 5 題前測、2 次獨立任務、5 題後測及反思。</p>
           <p>
-            {VERSION}　建立後固定天數、角色、研究設計與分派方式。隨機分派時每人各有一半機率進入 A 或 B。
+            {VERSION}　建立後固定天數、角色、研究設計與分派方式。
+            {hosted
+              ? '隨機分派在兩組人數相同時抽籤，下一名分到人數較少的一組。'
+              : '隨機分派時每人各有一半機率進入 A 或 B。'}
           </p>
           <button className="tp-r-primary" disabled={busy || !name.trim()}>
             產生活動代碼
@@ -604,47 +720,75 @@ function Workspace({
       )}
       {activity && activeDays && (
         <>
-          {tab !== 2 && (
+          {general ? (
             <section className="tp-r-box tp-r-activity">
               <div className="tp-r-row">
-                <strong>{activity.code}</strong>
-                <b className="tp-r-status">{edition(activeDays)}</b>
-                <b>{activity.closed ? '停止加入' : '開放加入'}</b>
-                <button
-                  disabled={busy}
-                  onClick={() => load(code, () => user.close(code, !activity.closed))}
-                >
-                  {activity.closed ? '重新開放' : '停止新加入'}
-                </button>
+                <strong>通用組</strong>
+                <b>無代碼 · 共 {rawData.records.length} 局</b>
               </div>
-              <small>
-                {roles.find((r) => r.id === activity.roleId)?.name}　／　
-                {activity.group === 'random' ? '隨機分派' : activity.group + ' 組'}　／　
-                {activity.version}
-              </small>
               <p>
-                {designs[activeDesign].title}　·　A {designs[activeDesign].A}　／　B{' '}
-                {designs[activeDesign].B}
+                每局自動分派 A 可選學堂或 B 無學堂。僅統計同一模式，每一局使用獨立代號，不代表不重複人數。
               </p>
-              {remote && !activity.closed && <Invitation key={code} code={code} />}
+              <div className="tp-r-row">
+                {(['10', '36', 'free'] as const).map((m) => (
+                  <button key={m} aria-pressed={generalMode === m} onClick={() => modeSet(m)}>
+                    {m === 'free' ? '自由遊玩' : m + ' 日'}　
+                    {rawData.records.filter((r) => r.activity.general === m).length} 局
+                  </button>
+                ))}
+              </div>
             </section>
+          ) : (
+            tab !== 2 && (
+              <section className="tp-r-box tp-r-activity">
+                <div className="tp-r-row">
+                  <strong>{activity.code}</strong>
+                  <b className="tp-r-status">{edition(activeDays)}</b>
+                  <b>{activity.closed ? '停止加入' : '開放加入'}</b>
+                  <button
+                    disabled={busy}
+                    onClick={() => load(code, () => user.close(code, !activity.closed))}
+                  >
+                    {activity.closed ? '重新開放' : '停止新加入'}
+                  </button>
+                </div>
+                <small>
+                  {roles.find((r) => r.id === activity.roleId)?.name}　／　
+                  {activity.group === 'random' ? '隨機分派' : activity.group + ' 組'}　／　
+                  {activity.version}
+                </small>
+                <p>
+                  {designs[activeDesign].title}　·　A {designs[activeDesign].A}　／　B{' '}
+                  {designs[activeDesign].B}
+                </p>
+                {remote && !activity.closed && <Invitation key={code} code={code} />}
+              </section>
+            )
           )}
           <div className="tp-r-row tp-r-tabs">
-            {tabs.map((t, i) => (
-              <button key={t} aria-pressed={tab === i} onClick={() => setTab(i)}>
-                {t}
-              </button>
-            ))}
+            {tabs.map((t, i) =>
+              general && i === 2 ? null : (
+                <button key={t} aria-pressed={tab === i} onClick={() => setTab(i)}>
+                  {t}
+                </button>
+              ),
+            )}
           </div>
           {tab === 0 && (
             <Progress
-              key={code}
-              {...{ data, busy }}
+              key={code + dayLabel}
+              {...{ data, busy, general }}
               remove={(id) => load(code, () => user.withdraw(code, id), '已移除此參與者的回收紀錄。')}
             />
           )}
           {tab === 1 && (
-            <Patterns key={code} {...{ records, code }} design={activeDesign} studyDays={activeDays} />
+            <Patterns
+              key={code + dayLabel}
+              free={general && generalMode === 'free'}
+              {...{ records, code }}
+              design={activeDesign}
+              studyDays={activeDays}
+            />
           )}
           {tab === 4 && <StudyMetrics key={code} data={data} design={activeDesign} />}
           {tab === 2 && (
@@ -657,10 +801,13 @@ function Workspace({
           {tab === 3 && !records.length && <p>尚未收到參與者紀錄，收到資料後即可匯出。</p>}
           {tab === 3 && records.length > 0 && (
             <div className="tp-r-box">
-              <h2>匯出此活動全部紀錄　{edition(activeDays)}</h2>
+              <h2>
+                匯出{general ? '通用組' : '此活動'}紀錄　{dayLabel}
+              </h2>
               <p>
                 含 {records.length} 份已收到的紀錄、{waiting.length} 名尚未送達及 {reviews.length}{' '}
-                份評閱。CSV 使用 UTF-8。完整 JSON 包含原始作答，請存放於受控位置。
+                份評閱。CSV 使用 UTF-8。
+                {general ? '不含手記與反思文字。' : '完整 JSON 包含原始作答，請存放於受控位置。'}
               </p>
               <div className="tp-r-row">
                 {Object.entries({
@@ -674,20 +821,22 @@ function Workspace({
                   visits: '學堂使用',
                   sources: '閱讀管道',
                   revisions: '委託修改',
-                } as const).map(([key, label]) => (
-                  <button
-                    key={key}
-                    onClick={() =>
-                      download(
-                        file + '-' + key + '.csv',
-                        exportRows(data)[key as keyof ReturnType<typeof exportRows>],
-                      )
-                    }
-                  >
-                    <Download />
-                    {label} CSV
-                  </button>
-                ))}
+                } as const).map(([key, label]) =>
+                  general && ['reviews', 'responses'].includes(key) ? null : (
+                    <button
+                      key={key}
+                      onClick={() =>
+                        download(
+                          file + '-' + key + '.csv',
+                          exportRows(data)[key as keyof ReturnType<typeof exportRows>],
+                        )
+                      }
+                    >
+                      <Download />
+                      {label} CSV
+                    </button>
+                  ),
+                )}
                 <button
                   onClick={() =>
                     download(
@@ -696,7 +845,12 @@ function Workspace({
                         {
                           schema: 2,
                           exported: new Date().toISOString(),
-                          activity: { ...activity, studyDays: activeDays, design: activeDesign },
+                          activity: {
+                            ...activity,
+                            studyDays: general && generalMode === 'free' ? null : activeDays,
+                            design: activeDesign,
+                            ...(general ? { general: generalMode } : {}),
+                          },
                           ...data,
                         },
                         null,
@@ -754,6 +908,7 @@ function Workspace({
 }
 function nextStep(record: StudyRecord) {
   if (record.completed) return '—'
+  if (record.activity.general) return '遊玩中'
   if (!record.pre.length) return '前測'
   if (record.decisions.length < studyDaysOf(record.activity))
     return '第 ' + (record.decisions.length + 1) + ' 日決策'
@@ -775,7 +930,9 @@ function Progress({
   data: { records, reviews, waiting },
   remove,
   busy,
+  general,
 }: {
+  general: boolean
   data: Data
   remove: (id: string) => void
   busy: boolean
@@ -790,9 +947,7 @@ function Progress({
       disabled={busy}
       onClick={() => {
         if (
-          window.confirm(
-            '撤回 ' + id + ' 的全部回收資料與評閱？此操作無法復原。裝置遊戲存檔須另行清除。',
-          )
+          window.confirm('撤回 ' + id + ' 的全部回收資料與評閱？此操作無法復原。裝置遊戲存檔須另行清除。')
         )
           remove(id)
       }}
@@ -802,10 +957,10 @@ function Progress({
   )
   return (
     <>
-      <Counts data={{ records, reviews, waiting }} />
+      <Counts data={{ records, reviews, waiting }} general={general} />
       <p>
-        完成遊戲 {completed.length} 人　·　待首筆同步 {waiting.length} 人　·　已交評閱 {reviews.length}{' '}
-        份
+        {general ? '完成 ' + completed.length + ' 局' : '完成遊戲 ' + completed.length + ' 人'}
+        　·　待首筆同步 {waiting.length} 人　·　已交評閱 {reviews.length} 份
       </p>
       <div className="tp-r-box">
         <h3>參與進度</h3>
@@ -818,8 +973,10 @@ function Progress({
               {duration && <b>完成時間中位數 {duration}</b>}
             </div>
             <small>
-              完成率以本活動所有已加入者為分母，含待同步者。
-              {duration && '時間取已完成者從加入到完成反思的間隔，包含閒置與離線時間。'}
+              {general
+                ? '通用組按已同步的遊戲局數統計。'
+                : '完成率以本活動所有已加入者為分母，含待同步者。'}
+              {duration && !general && '時間取已完成者從加入到完成反思的間隔，包含閒置與離線時間。'}
             </small>
           </div>
         )}
@@ -854,7 +1011,9 @@ function Progress({
                     </td>
                     <td>{r.activity.group}</td>
                     <td>
-                      {r.decisions.length}/{studyDaysOf(r.activity)}
+                      {r.activity.general === 'free'
+                        ? r.decisions.length + ' 次'
+                        : r.decisions.length + '/' + studyDaysOf(r.activity)}
                     </td>
                     <td>{nextStep(r)}</td>
                     <td>{r.events.length}</td>

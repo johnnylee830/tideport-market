@@ -11,12 +11,14 @@ export function currentActivityData(activity: Config, data: Data): Data {
   const records = data.records.filter(
     (r) =>
       r.activity.version === VERSION &&
-      studyDaysOf(r.activity) === studyDaysOf(activity) &&
+      (activity.code === 'GENERAL'
+        ? !!r.activity.general
+        : !r.activity.general && studyDaysOf(r.activity) === studyDaysOf(activity)) &&
       designOf(r.activity) === designOf(activity) &&
       validStudyProgress(r) &&
       r.activity.code === activity.code &&
       r.activity.participant === r.id &&
-      r.activity.roleId === activity.roleId &&
+      (activity.code === 'GENERAL' || r.activity.roleId === activity.roleId) &&
       (activity.group === 'random' || r.activity.group === activity.group),
   )
   const included = new Set(records.map((r) => r.id))
@@ -93,6 +95,7 @@ export function issues(r: StudyRecord) {
   const issues = []
   if (r.events.some((e, i) => i && e.index !== r.events[i - 1].index + 1)) issues.push('序號不連續')
   if (!r.completed) issues.push('未完成')
+  if (r.activity.general) return issues.join('、') || '已完成'
   if (!validStudyProgress(r) || (r.completed && r.decisions.length !== studyDaysOf(r.activity)))
     issues.push('決策日不足、重複或超出範圍')
   if (r.completed && (!r.pre.length || !r.post.length)) issues.push('缺測驗')
@@ -125,7 +128,7 @@ export function exportRows(data: Data) {
     r.activity.group,
     r.activity.roleId,
     r.activity.version,
-    studyDaysOf(r.activity),
+    r.activity.general === 'free' ? 'free' : studyDaysOf(r.activity),
     designOf(r.activity),
     designs[designOf(r.activity)][r.activity.group],
   ]
@@ -252,7 +255,9 @@ export function exportRows(data: Data) {
       ],
       ...groups.map((s) => {
         const r = rows.find((r) => r.record.activity.group === s.group)!.record
-        return [r.activity.code, ...key(r).slice(2), s.count, ...metrics(s)]
+        const fields = key(r).slice(2)
+        if (r.activity.general) fields[1] = '各角色'
+        return [r.activity.code, ...fields, s.count, ...metrics(s)]
       }),
     ]),
     lessons: csv([
@@ -413,7 +418,7 @@ export function exportRows(data: Data) {
 }
 export function transitions(
   cells: Cell[][],
-  studyDays: StudyDays = 36,
+  studyDays: StudyDays | 'free' = 36,
   design: StudyDesign = 'guidance',
   common = false,
   activity = '',

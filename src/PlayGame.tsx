@@ -132,7 +132,8 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
     selected = days[issue] ?? d,
     news = selected.news
   const hint = support[d.chapter]?.[g.record.activity.group === 'A' ? 0 : 1]
-  const school = !study || hasSchool(g.record.activity)
+  const general = !!g.record.activity.general
+  const school = (!study && !general) || hasSchool(g.record.activity)
   const today = lessonForDay(d),
     required = mandatoryLesson(g, d)
   const lead = forewarning(d, study)
@@ -335,13 +336,15 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
             })}
           </nav>
           <span className="muted">
-            {study
-              ? sync || '準備同步'
-              : g.custom
-                ? '自備日線・本次分頁'
-                : g.seed
-                  ? '假設情境・隨機行情'
-                  : '歷史事件・教學模擬行情'}
+            {general
+              ? '通用組 · ' + (sync || '準備同步')
+              : study
+                ? sync || '準備同步'
+                : g.custom
+                  ? '自備日線・本次分頁'
+                  : g.seed
+                    ? '假設情境・隨機行情'
+                    : '歷史事件・教學模擬行情'}
           </span>
         </div>
         {tab === 0 && (
@@ -458,9 +461,11 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                     </small>
                     {g.note && <BookmarkCheck size={17} />}
                   </div>
-                  {hint && !free && (!study || designOf(g.record.activity) === 'guidance') && (
-                    <p className="coach">{hint}</p>
-                  )}
+                  {hint &&
+                    !free &&
+                    ((!study && !general) || designOf(g.record.activity) === 'guidance') && (
+                      <p className="coach">{hint}</p>
+                    )}
                   <textarea
                     aria-label="今日手記"
                     rows={2}
@@ -581,8 +586,13 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 {g.custom
                   ? '自備行情不會儲存，離開後需重新匯入。'
                   : '進度自動保存在這個瀏覽器。請使用私人裝置。'}{' '}
-                {study && sync}
+                {(study || general) && sync}
               </p>
+              {(study || general) && (
+                <aside>
+                  {general ? '通用組' : '活動 ' + g.record.activity.code}　／　個人代號 {g.record.id}
+                </aside>
+              )}
               <p>{ch.description}</p>
               <button className="primary wide" onClick={done}>
                 繼續遊戲 <PlayIcon />

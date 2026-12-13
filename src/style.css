@@ -1764,3 +1764,34 @@ body {
     transition: none !important;
   }
 }
+
+.sharing-panel {
+  background: #112943;
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--mint);
+  border-radius: 7px;
+  padding: 16px 20px;
+  margin: 20px 0;
+}
+.sharing-panel strong {
+  color: var(--mint);
+}
+.sharing-panel p {
+  margin: 6px 0;
+  font-size: 15px;
+}
+.sharing-panel label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sharing-panel input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--mint);
+}
+.sharing-panel .links {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}

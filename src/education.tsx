@@ -382,7 +382,9 @@ export function Debrief({ g, days, home }: { g: Game; days: Day[]; home: () => v
           淨值已扣除負債及到期欠款。
           {g.mode === 'study'
             ? '交易損益與學習表現分開記錄，獨立任務須另行評閱。'
-            : '這次遊玩只保留個人進度，不列入研究資料。'}
+            : g.record.activity.general
+              ? '本局依同意設定同步至通用組，代號 ' + g.record.id + '。手記與反思留在本機。'
+              : '這次遊玩只保留個人進度，不列入研究資料。'}
         </p>
         <div className="badges">
           {marks(g).map((b) => (

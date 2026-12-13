@@ -73,11 +73,13 @@ export function Patterns({
   code,
   studyDays,
   design = 'guidance',
+  free = false,
 }: {
   records: StudyRecord[]
   code: string
   studyDays: StudyDays
   design?: StudyDesign
+  free?: boolean
 }) {
   const [arm, setArm] = useState('all'),
     [chapter, setChapter] = useState('all'),
@@ -92,6 +94,7 @@ export function Patterns({
       (r) =>
         r.activity.code === code &&
         designOf(r.activity) === design &&
+        (r.activity.general === 'free') === free &&
         studyDaysOf(r.activity) === studyDays,
     )
     const units = selected(within, arm, chapter, merge, common)
@@ -104,7 +107,7 @@ export function Patterns({
       ),
       comparison: ['A', 'B'].map((g) => rateSummary(within, g, chapter, merge, common)),
     }
-  }, [records, arm, chapter, merge, common, codes, code, design, studyDays])
+  }, [records, arm, chapter, merge, common, codes, code, design, studyDays, free])
   const flat = matrix?.cells.flat() ?? []
   const edges = flat
     .filter(
@@ -119,7 +122,7 @@ export function Patterns({
     .slice(0, filter === 'top' ? 9 : flat.length)
   const file = [
     code,
-    studyDays + 'd',
+    free ? 'free' : studyDays + 'd',
     design,
     arm,
     chapter,
@@ -130,7 +133,9 @@ export function Patterns({
   return (
     <>
       <div className="tp-r-box">
-        <p>僅分析目前活動的 {studyDays} 日紀錄。其他活動與不同天數的資料分開計算。</p>
+        <p>
+          僅分析目前活動的 {free ? '自由遊玩' : studyDays + ' 日'}紀錄。其他活動與不同天數的資料分開計算。
+        </p>
         <div className="tp-r-row">
           <label>
             學習階段
@@ -286,16 +291,22 @@ export function Patterns({
                 onClick={() =>
                   download(
                     file + '-transitions.csv',
-                    transitions(matrix.cells, studyDays, design, common, code, arm, chapter, merge),
+                    transitions(
+                      matrix.cells,
+                      free ? 'free' : studyDays,
+                      design,
+                      common,
+                      code,
+                      arm,
+                      chapter,
+                      merge,
+                    ),
                   )
                 }
               >
                 <Download /> 矩陣 CSV
               </button>
-              <button
-                disabled={!units.length}
-                onClick={() => download(file + '.sds', sds(units, codes))}
-              >
+              <button disabled={!units.length} onClick={() => download(file + '.sds', sds(units, codes))}>
                 <Download /> GSEQ SDS
               </button>
             </div>
@@ -322,8 +333,8 @@ export function Patterns({
                   aria-label="行為轉換圖"
                 >
                   <desc>
-                    {studyDays} 日活動，{designs[design].title}，{common ? '共同操作' : '主動操作'}，共{' '}
-                    {matrix.total} 次轉換。
+                    {free ? '自由遊玩' : studyDays + ' 日活動'}，{designs[design].title}，
+                    {common ? '共同操作' : '主動操作'}，共 {matrix.total} 次轉換。
                   </desc>
                   <rect width="460" height="450" fill="#101c31" />
                   <defs>

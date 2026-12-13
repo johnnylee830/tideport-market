@@ -24,6 +24,7 @@ import { roles, money, append, newGame, submitted, type Game, timeNow } from './
 import { sound, chime } from './audio'
 import { JoinStudy, ResearchPanel, saveStudy, VERSION } from './research'
 import { Assessment, Guide, Reflection, Debrief } from './education'
+import { join as enroll, webCloud } from './research/client'
 import { PlayGame } from './PlayGame'
 const prefix = 'tp-save-1:'
 const shortPrefix = 'tp-save-10:'
@@ -135,7 +136,7 @@ function Campaign({
         })}
       </div>
       <div className="campaign-note">
-        <span>戰役進度只存於本機。參與研究請使用活動代碼。</span>
+        <span>有活動代碼請選「加入研究」。無代碼可直接選角遊玩。</span>
         <button onClick={join} className="pilot-join">
           <ClipboardList /> 加入研究 <ChevronRight />
         </button>
@@ -155,7 +156,7 @@ function Setup({
   studyDays: StudyDays
   fromCampaign: boolean
   join: () => void
-  begin: (i: number, seed: number, start: string, quotes?: Quote[]) => void
+  begin: (i: number, seed: number, start: string, quotes?: Quote[], activity?: Activity) => void
   back: () => void
 }) {
   const [which, setRole] = useState(0),
@@ -163,7 +164,32 @@ function Setup({
     [date, setDate] = useState('2019-10-01'),
     [custom, setData] = useState<Quote[]>(),
     [error, warn] = useState('')
+  const [joining, joiningSet] = useState(false),
+    [privatePlay, privateSet] = useState(false),
+    [issue, setIssue] = useState('')
+  const cloud = webCloud() && !custom
+  const share = !!cloud && !privatePlay
   const r = roles[which]
+  async function start() {
+    if (joining) return
+    setIssue('')
+    joiningSet(true)
+    try {
+      const activity = share
+        ? await enroll(
+            webCloud(),
+            'GENERAL',
+            [r.id],
+            mode === 'free' ? 'free' : studyDays === 10 ? '10' : '36',
+          )
+        : undefined
+      begin(which, variant ? Math.floor(Math.random() * 1000000) + 1 : 0, date, custom, activity)
+    } catch {
+      setIssue('無法連上通用組。可重試，或選擇「僅在本機遊玩」。研究活動請用代碼加入。')
+    } finally {
+      joiningSet(false)
+    }
+  }
   const pilot = mode === 'story' && studyDays === 10
   return (
     <div className="setup shell">
@@ -180,7 +206,7 @@ function Setup({
         </small>
         <h1>你想從誰的人生出發？</h1>
         {pilot ? (
-          <p>用 10 次決策走過 2019 到 2026 年。這裡只做個人練習，進度留在本機。</p>
+          <p>用 10 次決策走過 2019 到 2026 年。有活動代碼請先加入研究。</p>
         ) : (
           <p>每個人都有自己的積蓄和要守住的約定。金額皆為模擬美元。</p>
         )}
@@ -267,6 +293,36 @@ function Setup({
             </details>
           </>
         )}
+        {cloud && (
+          <div className="sharing-panel">
+            <strong>{privatePlay ? '僅在本機遊玩' : '通用組 · 不需代碼'}</strong>
+            <p>
+              同意後，本局會隨機分派有或無小學堂，並以匿名代號上傳操作時間、閱讀、學堂作答、交易與進度供主持人分析。不傳手記與反思文字。可憑遊戲選單內的代號聯絡主持人撤回。
+            </p>
+            <div className="links">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={privatePlay}
+                  disabled={joining}
+                  onChange={(e) => {
+                    privateSet(e.target.checked)
+                    setIssue('')
+                  }}
+                />{' '}
+                僅在本機遊玩，不上傳
+              </label>
+              <button type="button" onClick={join} disabled={joining}>
+                有代碼，加入研究
+              </button>
+            </div>
+            {issue && (
+              <p className="negative" role="alert">
+                {issue}
+              </p>
+            )}
+          </div>
+        )}
         <div className="go">
           <div>
             <small>PERSONAL GOALS　/　生活計畫</small>
@@ -279,11 +335,10 @@ function Setup({
           </div>
           <button
             className="primary"
-            disabled={mode === 'free' && (!date || date < '2019-10-01' || date > '2026-12-10')}
-            onClick={() =>
-              begin(which, variant ? Math.floor(Math.random() * 1000000) + 1 : 0, date, custom)
-            }
+            disabled={joining || (mode === 'free' && (!date || date < '2019-10-01' || date > '2026-12-10'))}
+            onClick={start}
           >
+            {joining ? '連線中…' : share ? '同意記錄並' : ''}
             {fromCampaign
               ? '開始 ' + studyDays + ' 日戰役'
               : pilot
@@ -336,6 +391,8 @@ export function App() {
     if (hash !== location.hash) history.replaceState(null, '', location.pathname + location.search + hash)
   }, [view, fromCampaign, mode])
   const home = () => {
+    if (g && !g.record.completed && (g.mode === 'study' || g.record.activity.general))
+      void saveStudy(g.record)
     setGames(saves())
     V('menu')
     window.scrollTo(0, 0)
@@ -397,22 +454,30 @@ export function App() {
     }
   }, [g])
   useEffect(() => {
-    if (!g || g.mode !== 'study') return
+    if (!g || (g.mode !== 'study' && !g.record.activity.general)) return
     const record = g.record
     const seq = ++syncSeq.current
     const run = () =>
       void saveStudy(record).then((t) => {
         if (syncSeq.current === seq) notify(t)
-        if (record.completed && t.startsWith('已')) {
+        if (g.mode === 'study' && record.completed && t.startsWith('已')) {
           localStorage.removeItem(saveKey(g))
           setGames(saves())
         }
       })
-    if (record.completed) notify('正在儲存本次完整資料…')
-    const id = window.setTimeout(run, record.completed ? 0 : 450)
+    notify(record.completed ? '正在儲存本次完整資料…' : '同步中…')
+    const id = window.setTimeout(run, record.completed ? 0 : 320)
+    const flush = () => {
+      if (document.hidden) {
+        window.clearTimeout(id)
+        run()
+      }
+    }
+    document.addEventListener('visibilitychange', flush)
     window.addEventListener('pagehide', run)
     return () => {
       window.clearTimeout(id)
+      document.removeEventListener('visibilitychange', flush)
       window.removeEventListener('pagehide', run)
     }
   }, [g?.record])
@@ -480,7 +545,7 @@ export function App() {
             </div>
             <div className="menu-buttons">
               <button className="mainstart" onClick={() => setup('story', 10)}>
-                <Play fill="currentColor" /> 10 日試玩 <span>個人練習</span>
+                <Play fill="currentColor" /> 10 日試玩 <span>{webCloud() ? '免代碼' : '個人練習'}</span>
                 <ChevronRight />
               </button>
               <button onClick={() => V('campaign')}>
@@ -504,7 +569,7 @@ export function App() {
             </div>
           </div>
           <footer>
-            <span>V 1.3.0　/　歷史事件 × 模擬行情</span>
+            <span>V 1.4.0　/　歷史事件 × 模擬行情</span>
             <button className="plain" onClick={() => V('research')}>
               <SlidersHorizontal size={17} /> 研究者後台
             </button>
@@ -524,7 +589,7 @@ export function App() {
             股價、銀行條款與人物對話用於教學模擬。歷史新聞附查核摘要，價格不等同真實歷史報價。模擬零股以美元計價，不含手續費、稅及股息。
           </p>
           <p>
-            一般進度自動保存在這台裝置。研究模式依活動設定傳送去識別化紀錄，請使用私人裝置。測驗與評分規準仍待預試。
+            進度自動保存在這台裝置。通用組和研究活動會分開回收去識別化的遊玩紀錄。請使用私人裝置。測驗與評分規準仍待預試。
           </p>
           <p>
             原創港景與角色使用 AI 繪製。像素字型{' '}
@@ -549,7 +614,7 @@ export function App() {
           fromCampaign={fromCampaign}
           join={() => V('study')}
           back={fromCampaign ? () => V('campaign') : home}
-          begin={(role, seed, date, quotes) => {
+          begin={(role, seed, date, quotes, activity) => {
             const list = createMarket(mode, seed, quotes, studyDays),
               start =
                 mode === 'free'
@@ -558,7 +623,7 @@ export function App() {
                       list.findIndex((d) => d.date >= date),
                     )
                   : 0
-            open(newGame(mode, role, list, seed, undefined, start, !!quotes), list)
+            open(newGame(mode, role, list, seed, activity, start, !!quotes), list)
           }}
         />
       )}
@@ -589,6 +654,7 @@ export function App() {
                   <span>
                     {gameTitle(game)}　{roles[game.roleIndex].name}
                     <sub>
+                      {game.record.activity.general && '通用組 · '}
                       {game.ledger.date}　·　
                       {game.phase === 'end'
                         ? '完成'
@@ -604,7 +670,15 @@ export function App() {
                     className="plain"
                     aria-label="刪除此存檔"
                     onClick={() => {
-                      if (window.confirm('確定要刪除這個本機遊戲存檔嗎？')) {
+                      if (
+                        window.confirm(
+                          game.record.activity.general
+                            ? '刪除本機存檔不會刪除通用組紀錄。要撤回請先記下個人代號 ' +
+                                game.record.id +
+                                '。確定刪除本機存檔嗎？'
+                            : '確定要刪除這個本機遊戲存檔嗎？',
+                        )
+                      ) {
                         localStorage.removeItem(saveKey(game))
                         setGames(saves())
                       }
@@ -644,7 +718,7 @@ export function App() {
                 </button>
                 <span>
                   {gameTitle(g)}
-                  {g.mode === 'study' && status ? ' · ' + status : ''}
+                  {(g.mode === 'study' || g.record.activity.general) && status ? ' · ' + status : ''}
                 </span>
                 {volume}
               </div>

@@ -25,41 +25,45 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
     )
   return (
     <>
-      <section className="tp-r-box">
-        <h2>前後測變化</h2>
-        <p>
-          {designs[design].description}　目前只計算此活動已收到的紀錄，含未完成者。—
-          表示沒有可計算的資料。
-        </p>
-        <div className="tp-r-scroll">
-          <table>
-            <thead>
-              <tr>
-                {['組別', '收到紀錄', '可配對', '前測平均', '後測平均', '平均變化'].map((k) => (
-                  <th key={k}>{k}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((g) => (
-                <tr key={g.group}>
-                  <th>
-                    {g.group}　{designs[design][g.group]}
-                  </th>
-                  <td>{g.count} 人</td>
-                  <td>{g.paired} 人</td>
-                  <td>{score(g.pre)}</td>
-                  <td>{score(g.post)}</td>
-                  <td>{score(g.change)}</td>
+      {rows[0].record.activity.general ? (
+        <p>通用組依每局遊玩紀錄統計，沒有研究前後測。此頁的人數以遊戲局數計。</p>
+      ) : (
+        <section className="tp-r-box">
+          <h2>前後測變化</h2>
+          <p>
+            {designs[design].description}　目前只計算此活動已收到的紀錄，含未完成者。—
+            表示沒有可計算的資料。
+          </p>
+          <div className="tp-r-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {['組別', '收到紀錄', '可配對', '前測平均', '後測平均', '平均變化'].map((k) => (
+                    <th key={k}>{k}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <small>
-          僅配對同一人已提交的等題數前後測。平均變化為後測分數減前測分數，無法單獨推論教學效果。
-        </small>
-      </section>
+              </thead>
+              <tbody>
+                {groups.map((g) => (
+                  <tr key={g.group}>
+                    <th>
+                      {g.group}　{designs[design][g.group]}
+                    </th>
+                    <td>{g.count} 人</td>
+                    <td>{g.paired} 人</td>
+                    <td>{score(g.pre)}</td>
+                    <td>{score(g.post)}</td>
+                    <td>{score(g.change)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <small>
+            僅配對同一人已提交的等題數前後測。平均變化為後測分數減前測分數，無法單獨推論教學效果。
+          </small>
+        </section>
+      )}
       {design !== 'guidance' && (
         <section className="tp-r-box">
           <h2>小學堂使用情形</h2>
@@ -81,13 +85,7 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
                   <p>
                     完成 {g.completed} / {g.visits} 次（{percentage(g.completionRate)}）　·　
                     {g.attempts
-                      ? '答對 ' +
-                        g.correct +
-                        ' / ' +
-                        g.attempts +
-                        ' 題（' +
-                        percentage(g.accuracy) +
-                        '）'
+                      ? '答對 ' + g.correct + ' / ' + g.attempts + ' 題（' + percentage(g.accuracy) + '）'
                       : '尚無檢核作答'}
                   </p>
                   <div className="tp-r-scroll">

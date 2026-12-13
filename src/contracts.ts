@@ -66,7 +66,9 @@ export type Account = {
   orders: Order[]
   // other fields defined in finance module using extended type
 }
+export type GeneralMode = '10' | '36' | 'free'
 export type Activity = {
+  general?: GeneralMode
   design?: StudyDesign
   studyDays?: StudyDays
   code: string

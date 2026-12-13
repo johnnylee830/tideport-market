@@ -4,6 +4,7 @@ import {
   type StudyDesign,
   studyDaysOf,
   type Activity,
+  type GeneralMode,
   type StudyDays,
   type StudyRecord,
 } from '../contracts'
@@ -37,11 +38,22 @@ export function validStudyProgress(record: StudyRecord) {
     record.activity.participant !== record.id
   )
     return false
-  const days = studyDaysOf(record.activity)
+  const { general, code } = record.activity
+  if (
+    code === 'GENERAL'
+      ? !general || !['10', '36', 'free'].includes(general) || record.activity.design !== 'school'
+      : !!general
+  )
+    return false
+  if (general && (general === '10') !== (record.activity.studyDays === 10)) return false
+  const free = general === 'free'
+  const days = free ? 2000 : studyDaysOf(record.activity)
   return (
     record.decisions.length <= days &&
-    (!record.completed || record.decisions.length === days) &&
-    record.decisions.every((d, i) => d.day === i) &&
+    (free || !record.completed || record.decisions.length === days) &&
+    record.decisions.every((d, i) =>
+      free ? Number.isInteger(d.day) && d.day >= 0 && d.day < days : d.day === i,
+    ) &&
     record.events.every(
       (e) =>
         Number.isInteger(e.day) && e.day >= 0 && e.day < days && acceptsSchoolEvent(record.activity, e),
@@ -79,7 +91,14 @@ const initializedKey = prefix + 'vault'
 export function localReady() {
   return localStorage.getItem(initializedKey) !== null
 }
+export const CLOUD = 'https://tideport-study-830.peachy-mole-8499.chatgpt.site'
+export function webCloud() {
+  if (typeof location === 'undefined') return ''
+  if (location.origin === CLOUD || location.hostname === 'johnnylee830.github.io') return CLOUD
+  return import.meta.env.VITE_TEST_CLOUD === '1' && location.hostname === '127.0.0.1' ? location.origin : ''
+}
 export function defaultURL() {
+  if (webCloud()) return webCloud()
   const env = import.meta.env.VITE_RESEARCH_URL
   return env === 'same-origin' || location.port === '8787' ? location.origin : env || ''
 }
@@ -102,14 +121,20 @@ function endpoint(value: string) {
   return url.href.replace(/\/+$/, '')
 }
 async function request<T>(url: string, method: string, body: unknown, token?: string): Promise<T> {
+  const payload = JSON.stringify(body)
   const res = await fetch(endpoint(url) + '/v1/' + method, {
     method: 'POST',
     mode: 'cors',
     cache: 'no-store',
     redirect: 'error',
     referrerPolicy: 'no-referrer',
-    credentials: 'omit',
-    body: JSON.stringify(body),
+    credentials: url === webCloud() && ['research', 'login'].includes(method) ? 'same-origin' : 'omit',
+    body: payload,
+    keepalive:
+      method === 'sync' &&
+      typeof document !== 'undefined' &&
+      document.hidden &&
+      new TextEncoder().encode(payload).length < 58000,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
@@ -124,9 +149,14 @@ async function request<T>(url: string, method: string, body: unknown, token?: st
 }
 
 // Verify support before enrollment or sending a record, before any participant data leaves this device.
+let verifiedUntil = 0
 async function checkCollector(url: string) {
+  if (url === webCloud() && Date.now() < verifiedUntil) return
   try {
-    if (supportsStudies(await request<Capabilities>(url, 'capabilities', {}))) return
+    if (supportsStudies(await request<Capabilities>(url, 'capabilities', {}))) {
+      if (url === webCloud()) verifiedUntil = Date.now() + 300000
+      return
+    }
   } catch (e) {
     if (e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')) throw e
   }
@@ -233,8 +263,7 @@ const trials = () =>
       ),
     ),
   ].sort((a, b) => b.created.localeCompare(a.created))
-const write = (days: StudyDays, list: Trial[]) =>
-  localStorage.setItem(trialKey(days), JSON.stringify(list))
+const write = (days: StudyDays, list: Trial[]) => localStorage.setItem(trialKey(days), JSON.stringify(list))
 const memberKey = (days: StudyDays, id: string) =>
   prefix + (days === 10 ? 'member10/' : 'member/') + VERSION + '/' + id
 const trial = (code: string) => {
@@ -264,15 +293,25 @@ export async function login(url: string, password: string): Promise<Researcher> 
     }
     return {
       list: async () => (await api<{ activities: Config[] }>('list')).activities,
-      detail: (code) => api<Data>('detail', { code }),
+      detail: async (code) => {
+        const result: Data = { records: [], waiting: [], reviews: [] }
+        let cursor = ''
+        do {
+          const page: Data & { cursor?: string } = await api('detail', { code, cursor })
+          result.records.push(...page.records)
+          result.reviews.push(...page.reviews)
+          result.waiting.push(...page.waiting)
+          cursor = page.cursor || ''
+        } while (cursor)
+        return result
+      },
       create: async (activity) => {
         if (!validStudyDays(activity)) throw new Error('活動天數只能是 10 或 36 日')
         if (!validDesign(activity) || activity.version !== VERSION)
           throw new Error('研究設計或活動版本不符')
-        const result = await api<{ code: string; studyDays?: StudyDays; design: StudyDesign }>(
-          'create',
-          { activity: { ...activity, design: designOf(activity) } },
-        )
+        const result = await api<{ code: string; studyDays?: StudyDays; design: StudyDesign }>('create', {
+          activity: { ...activity, design: designOf(activity) },
+        })
         if (studyDaysOf(result) !== studyDaysOf(activity) || result.design !== designOf(activity))
           throw new Error('回收主機回傳的活動天數或研究設計不符，請更新主機。')
         return result.code
@@ -320,8 +359,7 @@ export async function login(url: string, password: string): Promise<Researcher> 
     },
     withdraw: async (code, id) => {
       const a = trial(code)
-      if (a.version !== VERSION || !a.participants.includes(id))
-        throw new Error('此活動已封存或查無參與者')
+      if (a.version !== VERSION || !a.participants.includes(id)) throw new Error('此活動已封存或查無參與者')
       update({ ...a, participants: a.participants.filter((p) => p !== id) })
       localStorage.removeItem(memberKey(studyDaysOf(a), id))
       for (const path of ['record/' + id, 'review/' + id + '1', 'review/' + id + '2'])
@@ -331,7 +369,9 @@ export async function login(url: string, password: string): Promise<Researcher> 
   }
 }
 type Access = { url: string; token: string; activity: Activity }
-export async function join(url: string, code: string, roleIds: string[]) {
+export async function join(url: string, code: string, roleIds: string[], general?: GeneralMode) {
+  if ((code === 'GENERAL') !== !!general || (general && (!url || url !== webCloud())))
+    throw Error('請使用研究者提供的活動代碼')
   let access: Access
   if (url) {
     await checkCollector(url)
@@ -339,6 +379,7 @@ export async function join(url: string, code: string, roleIds: string[]) {
       ...(await request<Omit<Access, 'url'>>(url, 'join', {
         code,
         version: VERSION,
+        ...(general ? { roleId: roleIds[0], accepted: true, general } : {}),
         supportedStudyDays,
       })),
       url: endpoint(url),
@@ -373,7 +414,10 @@ export async function join(url: string, code: string, roleIds: string[]) {
     !validDesign(a) ||
     !a.design ||
     !validStudyDays(a) ||
-    code.startsWith('T') !== (a.studyDays === 10) ||
+    a.general !== general ||
+    (general
+      ? (general === '10') !== (a.studyDays === 10)
+      : code.startsWith('T') !== (a.studyDays === 10)) ||
     !['A', 'B'].includes(a.group) ||
     !/^P[A-F0-9]{18}$/.test(a.participant) ||
     a.code !== code
@@ -407,6 +451,7 @@ function assertMatch(activity: Activity, record: StudyRecord) {
     activity.participant !== record.id ||
     record.activity.participant !== record.id ||
     activity.code !== record.activity.code ||
+    activity.general !== record.activity.general ||
     activity.group !== record.activity.group ||
     designOf(activity) !== designOf(record.activity) ||
     studyDaysOf(activity) !== studyDaysOf(record.activity) ||
@@ -456,6 +501,13 @@ export async function saveStudy(record: StudyRecord): Promise<string> {
     const days = studyDaysOf(activity)
     const outbox = outboxKey(days)
     const snapshot = structuredClone(record)
+    if (activity.general) {
+      snapshot.pre = []
+      snapshot.post = []
+      snapshot.transfer = []
+      snapshot.reflection = ''
+      for (const d of snapshot.decisions) d.reason = ''
+    }
     const run = (saves.get(id) || Promise.resolve())
       .catch(() => {})
       .then(async () => {
