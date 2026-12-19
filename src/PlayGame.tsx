@@ -962,6 +962,10 @@ export function PlayGame({ game: g, days, update, patch, home, volume, sync }: P
                 <CalendarDays />
                 事件日曆　{lead}
               </button>
+              {g.record.activity.design === 'threeArm' &&
+                g.record.activity.group === 'B' &&
+                !finishedCourses(g).has(today) &&
+                link()}
               {required && (
                 <>
                   <p className="gold">今天首次遇到這個必修主題。請先完成課程，讀過解說後即可確認決策。</p>

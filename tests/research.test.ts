@@ -348,9 +348,7 @@ describe('研究歷程', () => {
       interactions: 1,
     })
     expect(selected([r, req], 'all', 'all', false)).toEqual([])
-    expect(selected([r, lessonRecord({ ...r.activity, code: 'other' })], 'all', 'all', false)).toEqual(
-      [],
-    )
+    expect(selected([r, lessonRecord({ ...r.activity, code: 'other' })], 'all', 'all', false)).toEqual([])
     const invalid = [
       { ...r, activity: { ...r.activity, group: 'B' as const } },
       { ...r, activity: testActivity },
@@ -466,6 +464,7 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
       'school',
       'required',
       'guidance',
+      'threeArm',
     ])
     const pilotSettings = {
       name: 'pilot',
@@ -475,12 +474,10 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
       studyDays: 10,
     }
     for (const invalid of [0, 15, 37, '10', null]) {
-      expect((await op('create', { activity: { ...pilotSettings, studyDays: invalid } })).status).toBe(
-        400,
-      )
+      expect((await op('create', { activity: { ...pilotSettings, studyDays: invalid } })).status).toBe(400)
     }
-    const pilotCode = (await op('create', { activity: pilotSettings, supportedStudyDays: [10, 36] }))
-      .data.code
+    const pilotCode = (await op('create', { activity: pilotSettings, supportedStudyDays: [10, 36] })).data
+      .code
     expect(pilotCode).toMatch(/^T[0-9A-F]{9}$/)
     expect((await op('list')).data.activities).toHaveLength(1)
     expect((await op('list', { supportedStudyDays: [10, 36] })).data.activities).toHaveLength(2)
@@ -488,6 +485,10 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     for (const [design, group, required, status] of [
       ['school', 'A', false, 200],
       ['school', 'B', false, 409],
+      ['threeArm', 'A', true, 200],
+      ['threeArm', 'B', false, 200],
+      ['threeArm', 'B', true, 409],
+      ['threeArm', 'C', false, 409],
       ['required', 'A', true, 200],
       ['required', 'B', false, 200],
       ['required', 'B', true, 409],
@@ -527,9 +528,7 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     )
     expect((await syncPilot({ events: pilot.events.map((e) => ({ ...e, day: 10 })) })).status).toBe(400)
     expect((await op('detail', { code: pilotCode })).data.records).toHaveLength(0)
-    expect((await syncPilot({ completed: false, decisions: pilot.decisions.slice(0, 1) })).status).toBe(
-      200,
-    )
+    expect((await syncPilot({ completed: false, decisions: pilot.decisions.slice(0, 1) })).status).toBe(200)
     expect((await syncPilot({})).data.studyDays).toBe(10)
     expect((await syncPilot({})).status).toBe(200)
     expect((await op('detail', { code: pilotCode })).data.records).toEqual([pilot])
@@ -561,9 +560,9 @@ it('實際 HTTP + SQLite 驗證活動分派、憑證隔離、重送、版本、�
     expect((await post('sync', { ...record, events: record.events.slice(1) }, first.token)).status).toBe(
       409,
     )
-    expect(
-      (await op('review', { code, id, rater: '1', scores: [1, 2, 1, 2], note: '示範' })).status,
-    ).toBe(200)
+    expect((await op('review', { code, id, rater: '1', scores: [1, 2, 1, 2], note: '示範' })).status).toBe(
+      200,
+    )
     const detail = (await op('detail', { code })).data
     expect(detail.records.length).toBe(1)
     expect(detail.reviews.length).toBe(1)

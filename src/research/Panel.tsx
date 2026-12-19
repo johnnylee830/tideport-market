@@ -637,7 +637,10 @@ function Workspace({
               研究設計
               <select
                 value={design}
-                onChange={(e) => setDesign(e.target.value as StudyDesign)}
+                onChange={(e) => {
+                  setDesign(e.target.value as StudyDesign)
+                  if (group === 'C') setGroup('random')
+                }}
                 disabled={busy}
               >
                 {Object.entries(designs).map(([id, plan]) => (
@@ -673,18 +676,19 @@ function Workspace({
             <label>
               分派方式
               <select value={group} onChange={(e) => setGroup(e.target.value as Config['group'])}>
-                <option value="random">隨機分派 A 或 B</option>
+                <option value="random">
+                  {design === 'threeArm' ? '隨機分派 A、B 或 C' : '隨機分派 A 或 B'}
+                </option>
                 <option value="A">指定 A 組 · {designs[design].A}</option>
                 <option value="B">指定 B 組 · {designs[design].B}</option>
+                {design === 'threeArm' && <option value="C">指定 C 組 · {designs[design].C}</option>}
               </select>
             </label>
           </div>
           <p>兩版都涵蓋六章，包含 5 題前測、2 次獨立任務、5 題後測及反思。</p>
           <p>
             {VERSION}　建立後固定天數、角色、研究設計與分派方式。
-            {hosted
-              ? '隨機分派在兩組人數相同時抽籤，下一名分到人數較少的一組。'
-              : '隨機分派時每人各有一半機率進入 A 或 B。'}
+            {hosted ? '隨機分派會從目前人數最少的組別中抽籤。' : '隨機分派時，各組機率相同。'}
           </p>
           <button className="tp-r-primary" disabled={busy || !name.trim()}>
             產生活動代碼
@@ -764,6 +768,7 @@ function Workspace({
                 <p>
                   {designs[activeDesign].title}　·　A {designs[activeDesign].A}　／　B{' '}
                   {designs[activeDesign].B}
+                  {activeDesign === 'threeArm' && '　／　C ' + designs[activeDesign].C}
                 </p>
                 {remote && !activity.closed && <Invitation key={code} code={code} />}
               </section>

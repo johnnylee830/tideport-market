@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { designOf, studyDaysOf, type StudyDesign, type StudyDays, type StudyRecord } from '../contracts'
 import { alphabet, sharedAlphabet, labels, lagOne, sds, type Cell } from './lsa'
-import { designs, policyNames } from './design'
+import { armsFor, designs, policyNames } from './design'
 import { download, rateSummary, selected, transitions } from './report'
 
 const metrics = {
@@ -108,7 +108,7 @@ export function Patterns({
         units.map((u) => u.codes),
         codes,
       ),
-      comparison: (single ? ['all'] : ['A', 'B']).map((g) =>
+      comparison: (single ? ['all'] : armsFor(design)).map((g) =>
         rateSummary(within, g, chapter, merge, common),
       ),
     }
@@ -161,6 +161,7 @@ export function Patterns({
                   <option value="all">所有組別</option>
                   <option value="A">A　{designs[design].A}</option>
                   <option value="B">B　{designs[design].B}</option>
+                  {design === 'threeArm' && <option value="C">C　{designs[design].C}</option>}
                 </select>
               </label>
               <label>
@@ -201,10 +202,36 @@ export function Patterns({
         {comparison.some((a) => a.n > 0) && (
           <>
             <h3>閱讀消息後的下一步是查閱來源嗎？</h3>
+            {design === 'threeArm' && (
+              <p>
+                {(
+                  [
+                    [0, 1],
+                    [0, 2],
+                    [1, 2],
+                  ] as const
+                )
+                  .map(([left, right]) => {
+                    const a = comparison[left]?.mean,
+                      b = comparison[right]?.mean
+                    const labels = armsFor(design)
+                    return (
+                      labels[left] +
+                      ' − ' +
+                      labels[right] +
+                      '：' +
+                      (a == null || b == null ? '—' : ((a - b) * 100).toFixed(1) + ' 個百分點')
+                    )
+                  })
+                  .join('　／　')}
+              </p>
+            )}
             {comparison.map((a, i) =>
               a.mean === null ? null : (
                 <div className="tp-r-compare" key={i}>
-                  <span>{single ? '通用組' : i ? 'B ' + designs[design].B : 'A ' + designs[design].A}</span>
+                  <span>
+                    {single ? '通用組' : armsFor(design)[i] + ' ' + designs[design][armsFor(design)[i]]}
+                  </span>
                   <div>
                     <i style={{ width: pct(a.mean) }} />
                   </div>
@@ -218,7 +245,7 @@ export function Patterns({
             <p>
               {policy
                 ? '按局計算閱讀消息後查閱來源的比例，再取平均。沒有後續操作的閱讀不列入分母。'
-                : '按人計算 N → S 占所有有後續行為的 N 的比例，再取組內平均。沒有分母者不列入。兩組沿用同一章節與合併設定。'}
+                : '按人計算 N → S 占所有有後續行為的 N 的比例，再取組內平均。沒有分母者不列入。各組沿用同一章節與合併設定。'}
             </p>
           </>
         )}

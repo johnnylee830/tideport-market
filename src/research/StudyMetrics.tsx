@@ -17,7 +17,7 @@ export function StudyMetrics({ data, design }: { data: Data; design: StudyDesign
   }, [data, design])
   const groups = learningGroups(rows)
   const policy = rows.length ? generalPolicy(rows[0].record) : undefined
-  const groupTitle = (group: 'A' | 'B' | 'open') =>
+  const groupTitle = (group: 'A' | 'B' | 'C' | 'open') =>
     group === 'open'
       ? '通用組 · 全面開放'
       : policy === 'resumed'

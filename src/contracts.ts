@@ -1,5 +1,5 @@
 export const STUDY_VERSION = 'tideport-v3'
-export type StudyDesign = 'guidance' | 'school' | 'required'
+export type StudyDesign = 'guidance' | 'school' | 'required' | 'threeArm'
 export const designOf = (x: { design?: StudyDesign }): StudyDesign => x.design ?? 'guidance'
 export type LessonId =
   | 'stock'
@@ -28,7 +28,7 @@ export const symbols = ['AAPL', 'NVDA', 'TSM', 'KO', 'JPM', 'PFE', 'SPY'] as con
 export type Sym = (typeof symbols)[number]
 export type Prices = Record<Sym, number>
 export type Mode = 'story' | 'free' | 'study'
-export type Group = 'A' | 'B'
+export type Group = 'A' | 'B' | 'C'
 export type Code = 'N' | 'S' | 'M' | 'R' | 'P' | 'V' | 'T' | 'W' | 'O' | 'F' | 'L' | 'K' | 'Q' | 'I'
 export type Log = (code: Code | 'system', action: string, detail?: string) => void
 export type Quote = { date: string; open: Prices; close: Prices }

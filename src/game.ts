@@ -204,7 +204,7 @@ export function mandatoryLesson(game: Game, d: Day) {
   const { design, group } = game.record.activity
   return (
     game.mode === 'study' &&
-    design === 'required' &&
+    (design === 'required' || design === 'threeArm') &&
     group === 'A' &&
     !finishedCourses(game).has(lessonForDay(d))
   )

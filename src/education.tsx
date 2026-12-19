@@ -87,7 +87,7 @@ export function Guide({ g, onStart }: { g: Game; onStart: () => void }) {
           {g.custom ? '價格來自本機匯入。' : '市場採教學模擬報價。'} 皆以美元計價，無真實交易。
         </p>
         {g.mode === 'study' &&
-          g.record.activity.design === 'required' &&
+          (g.record.activity.design === 'required' || g.record.activity.design === 'threeArm') &&
           g.record.activity.group === 'A' && (
             <aside className="pilot-brief">
               首次遇到當日指定主題，請在睡前完成小學堂的檢核並閱讀解說。已完成的主題免重修。

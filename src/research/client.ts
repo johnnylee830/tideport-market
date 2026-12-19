@@ -8,7 +8,7 @@ import {
   type StudyDays,
   type StudyRecord,
 } from '../contracts'
-import { acceptsSchoolEvent, designs, validDesign } from './design'
+import { acceptsSchoolEvent, armsFor, designs, validDesign } from './design'
 // Keep the vault key and original activities intact. Only this cohort can collect new observations.
 export const VERSION = STUDY_VERSION
 const supportedStudyDays: StudyDays[] = [10, 36]
@@ -34,7 +34,7 @@ export function validStudyProgress(record: StudyRecord) {
   if (
     !validStudyDays(record.activity) ||
     !validDesign(record.activity) ||
-    (!['A', 'B'].includes(record.activity.group) &&
+    (!armsFor(designOf(record.activity)).some((arm) => arm === record.activity.group) &&
       !(record.activity.general && record.activity.group === 'open')) ||
     record.activity.participant !== record.id
   )
@@ -67,7 +67,7 @@ export type Config = {
   code: string
   name: string
   roleId: string
-  group: 'random' | 'A' | 'B' | 'open'
+  group: 'random' | Activity['group']
   version: string
   created: string
   closed: boolean
@@ -392,7 +392,8 @@ export async function join(url: string, code: string, roleIds: string[], general
     if (a.version !== VERSION || !validStudyDays(a) || !validDesign(a))
       throw new Error('活動版本或研究設計不同')
     const participant = 'P' + uid()
-    const group = a.group === 'random' ? (iv()[0] % 2 ? 'A' : 'B') : a.group
+    const arms = armsFor(designOf(a))
+    const group = a.group === 'random' ? arms[Math.floor(Math.random() * arms.length)] : a.group
     access = {
       activity: {
         participant,
@@ -420,7 +421,7 @@ export async function join(url: string, code: string, roleIds: string[], general
     (general
       ? (general === '10') !== (a.studyDays === 10)
       : code.startsWith('T') !== (a.studyDays === 10)) ||
-    (general ? a.group !== 'open' : !['A', 'B'].includes(a.group)) ||
+    (general ? a.group !== 'open' : !armsFor(designOf(a)).some((arm) => arm === a.group)) ||
     !/^P[A-F0-9]{18}$/.test(a.participant) ||
     a.code !== code
   )

@@ -267,7 +267,7 @@ export function learningSummary(rows: Learning[]) {
   }
 }
 export function learningGroups(rows: Learning[]) {
-  return (['A', 'B', 'open'] as const).flatMap((group) => {
+  return (['A', 'B', 'C', 'open'] as const).flatMap((group) => {
     const members = rows.filter((r) => r.record.activity.group === group)
     return members.length ? [{ group, ...learningSummary(members) }] : []
   })

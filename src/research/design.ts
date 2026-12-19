@@ -1,6 +1,18 @@
 import { designOf, type Activity, type EventRow, type StudyDesign, type StudyRecord } from '../contracts'
 
-export const designs = {
+export const armsFor = (design: StudyDesign) =>
+  design === 'threeArm' ? (['A', 'B', 'C'] as const) : (['A', 'B'] as const)
+export const designs: Record<
+  StudyDesign,
+  { title: string; A: string; B: string; C?: string; description: string }
+> = {
+  threeArm: {
+    title: '小學堂介入程度（三組）',
+    A: '必修學堂',
+    B: '可選學堂',
+    C: '無學堂',
+    description: 'A 組須完成指定課程，B 組可自行選讀，C 組不顯示小學堂。其餘教學一致。',
+  },
   school: {
     title: '小學堂開放與否',
     A: '可選學堂',
@@ -19,7 +31,7 @@ export const designs = {
     B: '提問式',
     description: 'A 組看判斷示範，B 組看引導問題。兩組都不開放小學堂。',
   },
-} satisfies Record<StudyDesign, { title: string; A: string; B: string; description: string }>
+}
 export function validDesign(a: { design?: StudyDesign }) {
   return a.design === undefined || (typeof a.design === 'string' && Object.hasOwn(designs, a.design))
 }
@@ -36,7 +48,7 @@ export function condition(a: Activity) {
 export function hasSchool(a: Activity) {
   if (a.general && a.code === 'GENERAL') return true
   const d = designOf(a)
-  return d === 'required' || (d === 'school' && a.group === 'A')
+  return (d === 'threeArm' && a.group !== 'C') || d === 'required' || (d === 'school' && a.group === 'A')
 }
 export const schoolCodes = new Set(['L', 'K', 'Q', 'I'])
 export const isSchoolEvent = (e: EventRow) =>
@@ -78,7 +90,11 @@ export function acceptsSchoolEvent(a: Activity, e: EventRow) {
     meta.title.length > 500
   )
     return false
-  if ((forced(e) || meta.required === true) && (designOf(a) !== 'required' || a.group !== 'A')) return false
+  if (
+    (forced(e) || meta.required === true) &&
+    (!['required', 'threeArm'].includes(designOf(a)) || a.group !== 'A')
+  )
+    return false
   if (e.action === 'lesson-time')
     return (
       e.code === 'system' &&

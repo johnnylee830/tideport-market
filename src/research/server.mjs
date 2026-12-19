@@ -1,6 +1,6 @@
 // Standalone classroom package. Keep in sync with client.ts without depending on the source tree.
 const VERSION = 'tideport-v3'
-const supportedDesigns = ['school', 'required', 'guidance']
+const supportedDesigns = ['school', 'required', 'guidance', 'threeArm']
 const designOf = (a) => (a.design === undefined ? 'guidance' : a.design)
 const supportedStudyDays = [10, 36]
 const studyDaysOf = (a) => (a.studyDays === undefined ? 36 : a.studyDays)
@@ -109,6 +109,7 @@ function validateRecord(data, participant, activity) {
       if (
         design === 'guidance' ||
         (design === 'school' && participant.arm === 'B') ||
+        (design === 'threeArm' && participant.arm === 'C') ||
         e.phase !== 'play'
       )
         fail('此組別或階段不開放小學堂', 409)
@@ -137,7 +138,7 @@ function validateRecord(data, participant, activity) {
         fail('課程紀錄欄位不符')
       if (
         (e.action.startsWith('forced:') || detail.required === true) &&
-        (design !== 'required' || participant.arm !== 'A')
+        (!['required', 'threeArm'].includes(design) || participant.arm !== 'A')
       )
         fail('此組別不接受必修紀錄', 409)
     }
@@ -247,9 +248,7 @@ export function createCollector({ database, password, origins, staticDir }) {
       return { token: key, supportedStudyDays, supportedDesigns, version: VERSION }
     }
     const config = (code) =>
-      identifier(code)
-        ? parse(sql('SELECT config FROM activities WHERE code=?').get(code)?.config)
-        : null
+      identifier(code) ? parse(sql('SELECT config FROM activities WHERE code=?').get(code)?.config) : null
     if (path === '/v1/join') {
       const a = config(body.code)
       if (!a || a.closed) fail('活動不存在或已停止加入', 404)
@@ -259,7 +258,8 @@ export function createCollector({ database, password, origins, staticDir }) {
       if (!supportedStudyDays.includes(studyDays)) fail('活動天數設定無效', 409)
       if (studyDays === 10 && !supportsShort(body)) fail('請更新遊戲頁面後再加入 10 日活動', 409)
       const id = 'P' + randomBytes(9).toString('hex').toUpperCase()
-      const group = a.group === 'random' ? (randomInt(2) ? 'A' : 'B') : a.group
+      const arms = a.design === 'threeArm' ? ['A', 'B', 'C'] : ['A', 'B']
+      const group = a.group === 'random' ? arms[randomInt(arms.length)] : a.group
       const key = token()
       sql('INSERT INTO participants(id,code,arm,verifier) VALUES(?,?,?,?)').run(
         id,
@@ -310,7 +310,7 @@ export function createCollector({ database, password, origins, staticDir }) {
         a.version !== VERSION ||
         !shortText(a.name, 48) ||
         !a.name.trim() ||
-        !['random', 'A', 'B'].includes(a.group)
+        !['random', 'A', 'B', ...(a.design === 'threeArm' ? ['C'] : [])].includes(a.group)
       )
         fail('活動設定不完整')
       const studyDays = studyDaysOf(a)
@@ -344,9 +344,7 @@ export function createCollector({ database, password, origins, staticDir }) {
     if (body.op === 'detail') {
       const records = [],
         waiting = []
-      for (const p of sql('SELECT id,payload FROM participants WHERE code=? ORDER BY rowid').all(
-        a.code,
-      )) {
+      for (const p of sql('SELECT id,payload FROM participants WHERE code=? ORDER BY rowid').all(a.code)) {
         if (p.payload) records.push(parse(p.payload))
         else waiting.push(p.id)
       }
